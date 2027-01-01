@@ -7,10 +7,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# An `include:` in the compose file must not fetch anything.
+export COMPOSE_EXPERIMENTAL_GIT_REMOTE=false COMPOSE_EXPERIMENTAL_OCI_REMOTE=false
+
 image=$(docker compose -f sample/compose.yaml config --format json | jq -r .services.angelia.image)
 official='^ghcr\.io/angelia-dev/angelia:[0-9]+\.[0-9]+\.[0-9]+(@sha256:[0-9a-f]{64})?$'
 if [[ ! $image =~ $official ]]; then
-  echo "sample/compose.yaml must pin an official Angelia release, found: $image" >&2
+  # %q keeps the text on one line, so it cannot be a workflow command.
+  printf 'sample/compose.yaml must pin an official Angelia release, found: %q\n' "$image" >&2
   exit 1
 fi
 

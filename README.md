@@ -18,6 +18,7 @@ make build
 
 # Angelia v0.4.0 and the fake registry, which has version 0.3.0 of "angelia".
 docker compose -f quickstart/compose.yaml up -d
+until curl -fsS http://127.0.0.1:8080/healthz; do sleep 1; done
 export ANGELIA_SERVER=http://127.0.0.1:8080
 export ANGELIA_TOKEN=$(docker compose -f quickstart/compose.yaml exec -T angelia angelia token create --local --name agent --scope write)
 
@@ -82,7 +83,7 @@ The watches are in [`deploy/watches.yaml`](deploy/watches.yaml). For another dir
 
 ### Scheduled workflow
 
-[`.github/workflows/agent.yml`](.github/workflows/agent.yml) runs every hour. The runner must reach Angelia over `https://`, or be a self-hosted runner on the same machine. The job is skipped until `ANGELIA_SERVER` and `AGENT_APP_ID` are set.
+[`.github/workflows/agent.yml`](.github/workflows/agent.yml) runs every hour. The runner must reach Angelia over `https://`. The job is skipped until `ANGELIA_SERVER` and `AGENT_APP_ID` are set.
 
 1. Create a GitHub App with the repository permissions Contents and Pull requests (read and write), without a webhook. Install it on this one repository and create a private key.
 2. Set the variables and the secrets. `gh secret set` asks for the value.
@@ -97,6 +98,10 @@ The watches are in [`deploy/watches.yaml`](deploy/watches.yaml). For another dir
 
 3. Add a watch named `angelia` (source `github-release`, repository `angelia-dev/angelia`) to your Angelia.
 4. Create the consumer with the first run: `gh workflow run agent.yml -f init=true`. Add `-f start=earliest` to handle the releases that Angelia has kept.
+
+5. Protect the base branch: require a pull request and the check `CI OK`. The App can write to the repository, so without this rule a leaked token could push to the branch directly.
+
+If a GitHub runner cannot reach your Angelia, use a self-hosted runner: change `runs-on` in `agent.yml`, and the archive and its checksum if the machine is not amd64. Do this **only in a private repository**. In a public one, a pull request from a fork can run code on your machine.
 
 The variable `ANGELIA_AGENT_MODEL` selects another model. GitHub turns scheduled workflows off in forks, and in public repositories without activity for 60 days.
 
@@ -184,7 +189,7 @@ Release notes are written by strangers and can try to steer the model. Its edits
 
 The model can also be made to copy what it can read into that pull request. `list_watches` returns **every watch of the Angelia instance**, with its package name and labels, not only the watches of this consumer. If these names are confidential, use a dedicated Angelia instance for the agent, or a private target repository.
 
-In the workflow, the secrets are only in the step that runs the agent, and the GitHub token is for this repository only, without the permission to change workflows. The CI of the agent's pull request reads `sample/compose.yaml` but never runs it.
+In the workflow, the key of the App is only in the step that creates the GitHub token, and the other secrets are only in the step that runs the agent. The GitHub token is for this repository only, without the permission to change workflows. The CI of the agent's pull request reads `sample/compose.yaml` but never runs it.
 
 ## Development
 
