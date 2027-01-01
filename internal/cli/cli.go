@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/angelia-dev/agent-example/internal/angelia"
 	"github.com/angelia-dev/agent-example/internal/loop"
@@ -159,6 +160,10 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 // case a tool or a server repeats one.
 type redactor struct{ w io.Writer }
 
+// outputs serialises the writes: the log of `angelia mcp` is copied from
+// another goroutine, and stdout and stderr can be the same writer.
+var outputs sync.Mutex
+
 func redact(w io.Writer) io.Writer { return redactor{w} }
 
 func (r redactor) Write(p []byte) (int, error) {
@@ -168,6 +173,8 @@ func (r redactor) Write(p []byte) (int, error) {
 			out = bytes.ReplaceAll(out, []byte(v), []byte("[redacted]"))
 		}
 	}
+	outputs.Lock()
+	defer outputs.Unlock()
 	if _, err := r.w.Write(out); err != nil {
 		return 0, err
 	}
