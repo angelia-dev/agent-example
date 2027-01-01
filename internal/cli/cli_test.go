@@ -213,7 +213,7 @@ func TestRunOverStdio(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := "#!/bin/sh\necho \"args=$*\" >'" + record + "'\necho \"angelia=$ANGELIA_TOKEN gh=$GH_TOKEN\" >>'" + record +
-		"'\nFAKE_ANGELIA_MCP=1 exec '" + exe + "'\n"
+		"'\necho \"log with $ANGELIA_TOKEN\" >&2\nFAKE_ANGELIA_MCP=1 exec '" + exe + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "angelia"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +222,10 @@ func TestRunOverStdio(t *testing.T) {
 	code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir)
 	if code != cli.ExitOK || repo.Created() != 1 {
 		t.Fatalf("code %d: %q", code, errs)
+	}
+	// The log of angelia mcp is passed on, without the token.
+	if !strings.Contains(errs, "log with [redacted]") {
+		t.Errorf("stderr = %q", errs)
 	}
 	got, err := os.ReadFile(record)
 	if err != nil || string(got) != "args=mcp\nangelia="+token+" gh=\n" {
