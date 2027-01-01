@@ -1,0 +1,265 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/angelia-dev/agent-example/internal/cli"
+	"github.com/angelia-dev/agent-example/internal/model"
+	"github.com/angelia-dev/agent-example/internal/testutil"
+)
+
+const token = "ang_syntheticTokenForTests"
+
+// With FAKE_ANGELIA_MCP set, the test binary is `angelia mcp`.
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_ANGELIA_MCP") == "1" {
+		fake := &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}}
+		t := &testing.T{} // only used if the contract cannot be read
+		if err := fake.Server(t).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func run(t *testing.T, m model.Model, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errs strings.Builder
+	code = cli.Run(t.Context(), args, &out, &errs, m)
+	if all := out.String() + errs.String(); strings.Contains(all, token) || strings.Contains(all, testutil.Token) {
+		t.Errorf("a token was printed:\n%s", all)
+	}
+	return code, out.String(), errs.String()
+}
+
+func TestInit(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/v1/consumers/migration-agent" ||
+			r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("request %s %s", r.Method, r.URL)
+		}
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		change, status := "created", http.StatusCreated
+		if len(bodies) > 1 {
+			change, status = "unchanged", http.StatusOK
+		}
+		w.Header().Set("Angelia-Change", change)
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	t.Setenv("ANGELIA_SERVER", srv.URL+"/")
+	t.Setenv("ANGELIA_TOKEN", token)
+
+	for _, want := range []string{"created", "unchanged"} {
+		code, out, errs := run(t, nil, "init", "--watch", "widget", "--watch", "gadget")
+		if code != cli.ExitOK || out != "consumer migration-agent: "+want+"\n" {
+			t.Fatalf("code %d, out %q, err %q", code, out, errs)
+		}
+	}
+	const body = `{"filter":{"watch":["widget","gadget"],"type":["release.published"]},"start":"latest"}`
+	if bodies[0] != body || bodies[1] != body {
+		t.Errorf("bodies = %q", bodies)
+	}
+}
+
+func TestInitErrors(t *testing.T) {
+	status, body := http.StatusForbidden, `{"status":403,"required_scope":"write","title":"Forbidden"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		// A server that repeats the token is redacted.
+		_, _ = io.WriteString(w, strings.Replace(body, "TOKEN", token, 1))
+	}))
+	defer srv.Close()
+	t.Setenv("ANGELIA_SERVER", srv.URL)
+	t.Setenv("ANGELIA_TOKEN", token)
+	if code, _, errs := run(t, nil, "init"); code != cli.ExitScope || !strings.Contains(errs, "the token needs the write scope") {
+		t.Errorf("403: %d %q", code, errs)
+	}
+	status, body = http.StatusBadGateway, "bad gateway for TOKEN"
+	if code, _, errs := run(t, nil, "init"); code != cli.ExitFailure || !strings.Contains(errs, "[redacted]") {
+		t.Errorf("502: %d %q", code, errs)
+	}
+	for _, args := range [][]string{{"init", "--watch", "Bad Name"}, {"init", "--consumer", "../x"}, {"init", "extra"}, {"nope"}, {}} {
+		if code, _, _ := run(t, nil, args...); code != cli.ExitFailure {
+			t.Errorf("%v: code %d", args, code)
+		}
+	}
+	for _, server := range []string{"http://angelia.example.org", "http://user:pw@127.0.0.1:1", "ftp://x", "://"} {
+		t.Setenv("ANGELIA_SERVER", server)
+		if code, _, errs := run(t, nil, "init"); code != cli.ExitFailure || strings.Contains(errs, "pw") {
+			t.Errorf("%s: %d %q", server, code, errs)
+		}
+	}
+	t.Setenv("ANGELIA_TOKEN", "")
+	if code, _, errs := run(t, nil, "init"); code != cli.ExitFailure || !strings.Contains(errs, "ANGELIA_TOKEN") {
+		t.Errorf("no token: %d %q", code, errs)
+	}
+}
+
+func TestRunWithoutModelNeverReadsOrAcks(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer srv.Close()
+	t.Setenv("ANGELIA_TOKEN", token)
+	code, _, errs := run(t, nil, "run", "--once", "--mcp-url", srv.URL)
+	if code != cli.ExitFailure || !strings.Contains(errs, "no model is configured") || requests != 0 {
+		t.Errorf("code %d, requests %d, %q", code, requests, errs)
+	}
+}
+
+func TestRunFlags(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	for _, args := range [][]string{
+		{"run"},
+		{"run", "--once", "--max-events", "0"},
+		{"run", "--once", "--consumer", "A B"},
+		{"run", "--once", "--nope"},
+		{"run", "--once", "--repo-dir", t.TempDir()},
+		{"run", "--once", "--repo-dir", repo.Dir, "--base", "-x"},
+		{"run", "--once", "--repo-dir", repo.Dir, "--mcp-url", "http://angelia.example.org/mcp"},
+		{"run", "--once", "--repo-dir", repo.Dir, "--mcp-url", "http://127.0.0.1:1/mcp"},
+	} {
+		t.Setenv("ANGELIA_TOKEN", token)
+		if code, _, errs := run(t, testutil.Bump(), args...); code != cli.ExitFailure {
+			t.Errorf("%v: %d %q", args, code, errs)
+		}
+	}
+	t.Setenv("ANGELIA_TOKEN", "")
+	if code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir, "--mcp-url", "http://127.0.0.1:1/mcp"); code != cli.ExitFailure || !strings.Contains(errs, "ANGELIA_TOKEN") {
+		t.Errorf("no token: %d %q", code, errs)
+	}
+	if code, _, _ := run(t, testutil.Bump(), "run", "--help"); code != cli.ExitOK {
+		t.Error("--help")
+	}
+}
+
+// serve runs the fake as /mcp and returns a repository and the run command.
+func serve(t *testing.T, fake *testutil.Angelia) (*testutil.Repo, []string) {
+	repo := testutil.NewRepo(t)
+	handler := fake.HTTPHandler(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ANGELIA_TOKEN", token)
+	return repo, []string{"run", "--once", "--repo-dir", repo.Dir, "--mcp-url", srv.URL + "/mcp"}
+}
+
+func TestRunOverHTTP(t *testing.T) {
+	fake := &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}}
+	repo, args := serve(t, fake)
+	code, _, errs := run(t, testutil.Bump(), args...)
+	if code != cli.ExitOK || fake.Cursor() != 1 || repo.Created() != 1 {
+		t.Fatalf("code %d, acked %d, %q", code, fake.Cursor(), errs)
+	}
+}
+
+func TestExitCodes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tool    string
+		problem map[string]any
+		code    int
+		want    string
+	}{
+		"cursor expired": {"events_since", map[string]any{"status": 410, "oldest_seq": 42}, cli.ExitCursorExpired, "oldest_seq=42"},
+		"missing scope":  {"ack_event", map[string]any{"status": 403, "required_scope": "write"}, cli.ExitScope, "the token needs the write scope"},
+		"unreachable":    {"events_since", map[string]any{"status": 502, "title": "api-unreachable"}, cli.ExitFailure, "api-unreachable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &testutil.Angelia{
+				Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")},
+				Fail:   map[string]map[string]any{tc.tool: tc.problem},
+			}
+			_, args := serve(t, fake)
+			code, _, errs := run(t, testutil.Bump(), args...)
+			if code != tc.code || !strings.Contains(errs, tc.want) {
+				t.Fatalf("code %d, want %d: %q", code, tc.code, errs)
+			}
+			if fake.Cursor() != 0 {
+				t.Fatalf("acked %d", fake.Cursor())
+			}
+			if tc.tool == "events_since" && fake.Called("ack_event") != 0 {
+				t.Fatal("ack_event was called")
+			}
+		})
+	}
+}
+
+// By default the agent starts `angelia mcp` from PATH. The token goes through
+// the environment, and GH_TOKEN does not go at all.
+func TestRunOverStdio(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	bin, record := t.TempDir(), filepath.Join(t.TempDir(), "record")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho \"args=$*\" >'" + record + "'\necho \"angelia=$ANGELIA_TOKEN gh=$GH_TOKEN\" >>'" + record +
+		"'\nFAKE_ANGELIA_MCP=1 exec '" + exe + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "angelia"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ANGELIA_TOKEN", token)
+	code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir)
+	if code != cli.ExitOK || repo.Created() != 1 {
+		t.Fatalf("code %d: %q", code, errs)
+	}
+	got, err := os.ReadFile(record)
+	if err != nil || string(got) != "args=mcp\nangelia="+token+" gh=\n" {
+		t.Errorf("record %q, %v", got, err)
+	}
+}
+
+// Over HTTPS (here plain HTTP on loopback) git gets GH_TOKEN from gh's
+// credential helper, never from a command line or a configuration file.
+func TestGitUsesTheCredentialHelper(t *testing.T) {
+	var mu sync.Mutex
+	var passwords []string
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if auth, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Basic "); ok {
+			b, _ := base64.StdEncoding.DecodeString(auth)
+			passwords = append(passwords, string(b))
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer origin.Close()
+	fake := &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}}
+	repo, args := serve(t, fake)
+	repo.Git(repo.Dir, "remote", "set-url", "origin", origin.URL+"/repo.git")
+
+	code, _, errs := run(t, testutil.Bump(), args...)
+	if code != cli.ExitFailure || fake.Cursor() != 0 {
+		t.Fatalf("code %d, acked %d: %q", code, fake.Cursor(), errs)
+	}
+	if len(passwords) == 0 || passwords[0] != "x-access-token:"+testutil.Token {
+		t.Errorf("credentials = %q", passwords)
+	}
+	config := repo.Git(repo.Dir, "config", "--local", "--list")
+	if strings.Contains(config+repo.Args(), testutil.Token) {
+		t.Error("the token is in the git configuration or in gh's arguments")
+	}
+}
