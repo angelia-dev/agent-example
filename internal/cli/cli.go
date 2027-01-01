@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/angelia-dev/agent-example/internal/angelia"
 	"github.com/angelia-dev/agent-example/internal/loop"
 	"github.com/angelia-dev/agent-example/internal/model"
@@ -26,13 +28,10 @@ const (
 	ExitCursorExpired = 3 // the consumer fell behind retention
 )
 
-const (
-	defaultServer   = "http://localhost:8080"
-	defaultConsumer = "migration-agent"
-)
+const defaultConsumer = "migration-agent"
 
 var errUsage = errors.New(`usage:
-  angelia-agent init [--consumer NAME] [--watch NAME]...
+  angelia-agent init [--server URL] [--consumer NAME] [--watch NAME]...
   angelia-agent run --once [flags]   (angelia-agent run --help lists them)
 
 Environment: ANGELIA_SERVER, ANGELIA_TOKEN (write scope), GH_TOKEN`)
@@ -66,17 +65,28 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, m model.M
 	return ExitFailure
 }
 
-func server() string {
-	if s := os.Getenv("ANGELIA_SERVER"); s != "" {
-		return s
-	}
-	return defaultServer
-}
+// options are the flags of both commands.
+type options struct{ consumer, server *string }
 
-func flags(name string, stderr io.Writer) (*flag.FlagSet, *string) {
+func flags(name string, stderr io.Writer) (*flag.FlagSet, options) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	return fs, fs.String("consumer", defaultConsumer, "consumer name")
+	return fs, options{
+		consumer: fs.String("consumer", defaultConsumer, "consumer name"),
+		server: fs.String("server", "", "URL of Angelia; init, and run without --mcp-url,\n"+
+			"need --server or ANGELIA_SERVER"),
+	}
+}
+
+// serverURL is --server, or ANGELIA_SERVER.
+func (o options) serverURL() (string, error) {
+	if *o.server != "" {
+		return *o.server, nil
+	}
+	if s := os.Getenv("ANGELIA_SERVER"); s != "" {
+		return s, nil
+	}
+	return "", errors.New("set ANGELIA_SERVER or --server")
 }
 
 func parse(fs *flag.FlagSet, args []string) error {
@@ -90,7 +100,7 @@ func parse(fs *flag.FlagSet, args []string) error {
 }
 
 func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs, consumer := flags("init", stderr)
+	fs, o := flags("init", stderr)
 	var watches []string
 	fs.Func("watch", "watch to follow, repeatable (default: every watch)", func(v string) error {
 		watches = append(watches, v)
@@ -103,16 +113,20 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if token == "" {
 		return errors.New("ANGELIA_TOKEN is not set")
 	}
-	change, err := angelia.PutConsumer(ctx, server(), token, *consumer, watches)
+	server, err := o.serverURL()
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "consumer %s: %s\n", *consumer, change)
+	change, err := angelia.PutConsumer(ctx, server, token, *o.consumer, watches)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "consumer %s: %s\n", *o.consumer, change)
 	return err
 }
 
 func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model) error {
-	fs, consumer := flags("run", stderr)
+	fs, o := flags("run", stderr)
 	once := fs.Bool("once", false, "handle the pending events and exit (required)")
 	maxEvents := fs.Int("max-events", 5, "most events to handle in this run")
 	mcpURL := fs.String("mcp-url", "", "use the HTTP MCP endpoint, such as https://angelia.example.com/mcp, instead of `angelia mcp`")
@@ -127,8 +141,8 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 		return errors.New("run needs --once")
 	case *maxEvents < 1:
 		return errors.New("--max-events must be at least 1")
-	case !angelia.ValidName(*consumer):
-		return fmt.Errorf("invalid consumer name %q", *consumer)
+	case !angelia.ValidName(*o.consumer):
+		return fmt.Errorf("invalid consumer name %q", *o.consumer)
 	case m == nil:
 		// Checked before any event is read, so nothing can be acknowledged.
 		return errors.New("no model is configured: this build has no model client yet (sub-story 82-C), so no event is read or acknowledged")
@@ -138,11 +152,17 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 	if err != nil {
 		return err
 	}
-	transport := angelia.Stdio(stderr)
+	var transport mcp.Transport
 	if *mcpURL != "" {
 		if transport, err = angelia.HTTP(*mcpURL, os.Getenv("ANGELIA_TOKEN")); err != nil {
 			return err
 		}
+	} else {
+		server, err := o.serverURL()
+		if err != nil {
+			return err
+		}
+		transport = angelia.Stdio(server, stderr)
 	}
 	client, err := angelia.Connect(ctx, transport)
 	if err != nil {
@@ -151,7 +171,7 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 	defer func() { _ = client.Close() }()
 	l := &loop.Loop{
 		Angelia: client, Model: m, PRs: prs,
-		Consumer: *consumer, TargetDir: *target, MaxEvents: *maxEvents, Log: stderr,
+		Consumer: *o.consumer, TargetDir: *target, MaxEvents: *maxEvents, Log: stderr,
 	}
 	return l.Run(ctx)
 }

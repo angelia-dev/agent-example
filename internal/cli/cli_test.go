@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -107,6 +108,69 @@ func TestInitErrors(t *testing.T) {
 	t.Setenv("ANGELIA_TOKEN", "")
 	if code, _, errs := run(t, nil, "init"); code != cli.ExitFailure || !strings.Contains(errs, "ANGELIA_TOKEN") {
 		t.Errorf("no token: %d %q", code, errs)
+	}
+}
+
+// A redirect would send the bearer token to another address.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	followed := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed++ }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	t.Setenv("ANGELIA_TOKEN", token)
+	t.Setenv("ANGELIA_SERVER", "")
+	if code, _, errs := run(t, nil, "init", "--server", srv.URL); code != cli.ExitFailure {
+		t.Errorf("init: %d %q", code, errs)
+	}
+	repo := testutil.NewRepo(t)
+	if code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir, "--mcp-url", srv.URL); code != cli.ExitFailure {
+		t.Errorf("run: %d %q", code, errs)
+	}
+	if followed != 0 {
+		t.Errorf("%d requests followed a redirect", followed)
+	}
+}
+
+func TestServerIsRequired(t *testing.T) {
+	repo := testutil.NewRepo(t)
+	t.Setenv("ANGELIA_TOKEN", token)
+	t.Setenv("ANGELIA_SERVER", "")
+	for _, args := range [][]string{{"init"}, {"run", "--once", "--repo-dir", repo.Dir}} {
+		if code, _, errs := run(t, testutil.Bump(), args...); code != cli.ExitFailure || !strings.Contains(errs, "ANGELIA_SERVER or --server") {
+			t.Errorf("%v: %d %q", args, code, errs)
+		}
+	}
+	if code, _, errs := run(t, nil, "init", "--help"); code != cli.ExitOK || !strings.Contains(errs, "ANGELIA_SERVER") {
+		t.Errorf("help: %d %q", code, errs)
+	}
+}
+
+func TestDefaultMaxEventsIsFive(t *testing.T) {
+	fake := &testutil.Angelia{}
+	for i := range 7 {
+		fake.Events = append(fake.Events, testutil.Event(int64(i+1), "widget", "1.1."+strconv.Itoa(i)))
+	}
+	repo, args := serve(t, fake)
+	if code, _, errs := run(t, testutil.Bump(), args...); code != cli.ExitOK || fake.Cursor() != 5 || repo.Created() != 5 {
+		t.Fatalf("code %d, acked %d: %q", code, fake.Cursor(), errs)
+	}
+}
+
+// A clone of a local directory has no GitHub repository to name.
+func TestLocalOrigin(t *testing.T) {
+	fake := &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}}
+	repo, args := serve(t, fake)
+	repo.Git(repo.Dir, "remote", "set-url", "origin", repo.Origin)
+	repo.SetGHRepo("")
+	if code, _, errs := run(t, testutil.Bump(), args...); code != cli.ExitOK || repo.Created() != 1 {
+		t.Fatalf("code %d: %q", code, errs)
+	}
+	repo.Git(repo.Dir, "remote", "set-url", "origin", "https://gitlab.example.org/a/b/c.git")
+	if code, _, errs := run(t, testutil.Bump(), args...); code != cli.ExitFailure || !strings.Contains(errs, "cannot tell the repository") {
+		t.Errorf("code %d: %q", code, errs)
 	}
 }
 
@@ -212,14 +276,20 @@ func TestRunOverStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\necho \"args=$*\" >'" + record + "'\necho \"angelia=$ANGELIA_TOKEN gh=$GH_TOKEN\" >>'" + record +
+	script := "#!/bin/sh\necho \"args=$*\" >'" + record + "'\nenv >>'" + record +
 		"'\necho \"log with $ANGELIA_TOKEN\" >&2\nFAKE_ANGELIA_MCP=1 exec '" + exe + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "angelia"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("ANGELIA_TOKEN", token)
-	code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir)
+	t.Setenv("ANGELIA_SERVER", "https://angelia.example.org")
+	t.Setenv("XDG_CONFIG_HOME", bin)
+	t.Setenv("HTTPS_PROXY", "http://proxy.example.org")
+	for _, name := range []string{"ANTHROPIC_API_KEY", "GITHUB_TOKEN", "UNRELATED"} {
+		t.Setenv(name, "synthetic")
+	}
+	code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir, "--server", "https://other.example.org")
 	if code != cli.ExitOK || repo.Created() != 1 {
 		t.Fatalf("code %d: %q", code, errs)
 	}
@@ -228,8 +298,21 @@ func TestRunOverStdio(t *testing.T) {
 		t.Errorf("stderr = %q", errs)
 	}
 	got, err := os.ReadFile(record)
-	if err != nil || string(got) != "args=mcp\nangelia="+token+" gh=\n" {
-		t.Errorf("record %q, %v", got, err)
+	if err != nil || !strings.HasPrefix(string(got), "args=mcp\n") {
+		t.Fatalf("record %q, %v", got, err)
+	}
+	for _, want := range []string{
+		"ANGELIA_TOKEN=" + token, "ANGELIA_SERVER=https://other.example.org",
+		"XDG_CONFIG_HOME=" + bin, "HTTPS_PROXY=http://proxy.example.org", "PATH=", "HOME=",
+	} {
+		if !strings.Contains(string(got), "\n"+want) {
+			t.Errorf("angelia mcp lacks %s", want)
+		}
+	}
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "UNRELATED"} {
+		if strings.Contains(string(got), "\n"+name+"=") {
+			t.Errorf("angelia mcp got %s", name)
+		}
 	}
 }
 
@@ -253,7 +336,8 @@ func TestGitUsesTheCredentialHelper(t *testing.T) {
 	defer origin.Close()
 	fake := &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}}
 	repo, args := serve(t, fake)
-	repo.Git(repo.Dir, "remote", "set-url", "origin", origin.URL+"/repo.git")
+	repo.Git(repo.Dir, "remote", "set-url", "origin", origin.URL+"/acme/repo.git")
+	repo.SetGHRepo("127.0.0.1/acme/repo")
 
 	code, _, errs := run(t, testutil.Bump(), args...)
 	if code != cli.ExitFailure || fake.Cursor() != 0 {

@@ -25,15 +25,28 @@ type Client struct {
 	session *mcp.ClientSession
 }
 
-// Stdio starts `angelia mcp` from PATH. It reads ANGELIA_SERVER and
+// passed are the variables `angelia mcp` gets: what it needs to find its
+// configuration, reach the server and trust it. Names that start with XDG_ or
+// ANGELIA_ pass too.
+var passed = []string{
+	"PATH", "HOME", "TMPDIR",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+	"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR",
+}
+
+// Stdio starts `angelia mcp` from PATH for the instance at server. It reads
 // ANGELIA_TOKEN from its environment; the token never goes on its command
 // line. It gets none of the other secrets of the agent.
-func Stdio(logs io.Writer) mcp.Transport {
+func Stdio(server string, logs io.Writer) mcp.Transport {
 	cmd := exec.Command("angelia", "mcp") // ends when the session closes its stdin
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "GH_TOKEN=") || strings.HasPrefix(kv, "GITHUB_TOKEN=") ||
-			strings.HasPrefix(kv, "ANTHROPIC_API_KEY=")
-	})
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(passed, name) || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "ANGELIA_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "ANGELIA_SERVER="+server) // the last one wins
 	cmd.Stderr = logs
 	return &mcp.CommandTransport{Command: cmd}
 }
