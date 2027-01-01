@@ -45,7 +45,7 @@ case "$1 $2" in
 	for f in "$d"/prs/*; do
 		[ -f "$f" ] || continue
 		{ read -r h; read -r s; read -r j; } <"$f"
-		[ "$h" = "$head" ] || continue
+		[ -z "$head" ] || [ "$h" = "$head" ] || continue
 		[ "$state" = all ] || [ "$s" = "$(echo "$state" | tr a-z A-Z)" ] || continue
 		printf '%s%s' "$sep" "$j"
 		sep=,
