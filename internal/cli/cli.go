@@ -17,6 +17,7 @@ import (
 	"github.com/angelia-dev/agent-example/internal/angelia"
 	"github.com/angelia-dev/agent-example/internal/loop"
 	"github.com/angelia-dev/agent-example/internal/model"
+	"github.com/angelia-dev/agent-example/internal/notes"
 	"github.com/angelia-dev/agent-example/internal/pr"
 )
 
@@ -34,7 +35,8 @@ var errUsage = errors.New(`usage:
   angelia-agent init [--server URL] [--consumer NAME] [--watch NAME]...
   angelia-agent run --once [flags]   (angelia-agent run --help lists them)
 
-Environment: ANGELIA_SERVER, ANGELIA_TOKEN (write scope), GH_TOKEN`)
+Environment: ANGELIA_SERVER, ANGELIA_TOKEN (write scope), GH_TOKEN,
+  ANTHROPIC_API_KEY, ANGELIA_AGENT_MODEL (optional)`)
 
 // Run runs one command and returns its exit code. m is nil when no model is
 // configured.
@@ -145,7 +147,7 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 		return fmt.Errorf("invalid consumer name %q", *o.consumer)
 	case m == nil:
 		// Checked before any event is read, so nothing can be acknowledged.
-		return errors.New("no model is configured: this build has no model client yet (sub-story 82-C), so no event is read or acknowledged")
+		return errors.New("ANTHROPIC_API_KEY is not set, so no event is read or acknowledged")
 	}
 
 	prs, err := pr.NewGH(ctx, *repo, *base)
@@ -170,7 +172,7 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 	}
 	defer func() { _ = client.Close() }()
 	l := &loop.Loop{
-		Angelia: client, Model: m, PRs: prs,
+		Angelia: client, Model: m, PRs: prs, Notes: notes.GitHub{Token: os.Getenv("GH_TOKEN")},
 		Consumer: *o.consumer, TargetDir: *target, MaxEvents: *maxEvents, Log: stderr,
 	}
 	return l.Run(ctx)

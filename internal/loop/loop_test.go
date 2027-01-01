@@ -3,6 +3,8 @@ package loop_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 	"github.com/angelia-dev/agent-example/internal/guard"
 	"github.com/angelia-dev/agent-example/internal/loop"
 	"github.com/angelia-dev/agent-example/internal/model"
+	"github.com/angelia-dev/agent-example/internal/notes"
 	"github.com/angelia-dev/agent-example/internal/pr"
 	"github.com/angelia-dev/agent-example/internal/testutil"
 )
@@ -22,6 +25,8 @@ type env struct {
 	fake *testutil.Angelia
 	repo *testutil.Repo
 	log  strings.Builder
+	// github is the address of the fake GitHub API.
+	github string
 }
 
 func newEnv(t *testing.T, events ...map[string]any) *env {
@@ -42,6 +47,7 @@ func (e *env) run(t *testing.T, m model.Model, maxEvents int) error {
 	l := &loop.Loop{
 		Angelia: client, Model: m, PRs: prs, Consumer: "migration-agent",
 		TargetDir: "sample", MaxEvents: maxEvents, Log: &e.log,
+		Notes: notes.GitHub{BaseURL: e.github},
 	}
 	return l.Run(t.Context())
 }
@@ -606,5 +612,74 @@ func TestModelSeesOnlyReadOnlyTools(t *testing.T) {
 	}
 	if e.fake.Called("add_watch") != 0 || e.fake.Called("ack_event") != 1 || e.fake.Called("events_since") != 2 {
 		t.Fatalf("calls = %v", e.fake.Calls)
+	}
+}
+
+// Each event logs its cost, also when it fails.
+func TestUsageIsLogged(t *testing.T) {
+	for _, fail := range []error{nil, errors.New("429 after retries")} {
+		e := newEnv(t, testutil.Event(1, "widget", "1.1.0"))
+		err := e.run(t, testutil.Model(func(context.Context, model.Request) (model.Proposal, error) {
+			return model.Proposal{Stopped: "stop reason max_tokens", Usage: model.Usage{Model: "m", Turns: 3, InputTokens: 1200, OutputTokens: 34}}, fail
+		}), 5)
+		if !errors.Is(err, fail) {
+			t.Fatal(err)
+		}
+		if log := e.log.String(); !strings.Contains(log, "event seq 1: model m, 3 turns, 1200 input tokens, 34 output tokens\n") ||
+			(fail == nil) != strings.Contains(log, "the model stopped early: stop reason max_tokens\n") {
+			t.Errorf("log = %q", log)
+		}
+	}
+}
+
+// A used budget ends the run like --max-events: no error, and the event stays
+// for the next run.
+func TestBudgetEndsTheRun(t *testing.T) {
+	e := newEnv(t, two()...)
+	bump := testutil.Bump()
+	calls := 0
+	err := e.run(t, testutil.Model(func(ctx context.Context, req model.Request) (model.Proposal, error) {
+		if calls++; calls == 2 {
+			return model.Proposal{}, model.ErrBudget
+		}
+		return bump(ctx, req)
+	}), 5)
+	if err != nil || e.fake.Cursor() != 1 || e.repo.Created() != 1 || !strings.Contains(e.log.String(), "event seq 2: left for the next run") {
+		t.Fatalf("err %v, acked %d, created %d\n%s", err, e.fake.Cursor(), e.repo.Created(), e.log.String())
+	}
+}
+
+func TestReleaseNotesReachTheModel(t *testing.T) {
+	status := http.StatusOK
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"body":"new option"}`))
+	}))
+	defer github.Close()
+	for _, tc := range []struct {
+		status int
+		notes  string
+		acked  int64
+		log    string
+	}{
+		{http.StatusOK, "new option", 1, "opened"},
+		{http.StatusNotFound, "", 1, "no release notes: GitHub answered 404"},
+		{http.StatusBadGateway, "", 0, ""},
+	} {
+		status = tc.status
+		ev := testutil.Event(1, "widget", "1.1.0")
+		data := ev["event"].(map[string]any)["data"].(map[string]any)
+		data["source"], data["package"], data["urls"] = "github-release", "acme/widget", nil
+		e := newEnv(t, ev)
+		e.github = github.URL
+		err := e.run(t, testutil.Model(func(ctx context.Context, req model.Request) (model.Proposal, error) {
+			if req.Notes.Body != tc.notes {
+				t.Errorf("%d: notes = %+v", tc.status, req.Notes)
+			}
+			return testutil.Bump()(ctx, req)
+		}), 5)
+		if (err == nil) != (tc.acked == 1) || e.fake.Cursor() != tc.acked || !strings.Contains(e.log.String(), tc.log) {
+			t.Errorf("%d: err %v, acked %d, log %q", tc.status, err, e.fake.Cursor(), e.log.String())
+		}
 	}
 }

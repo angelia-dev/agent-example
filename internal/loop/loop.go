@@ -14,6 +14,7 @@ import (
 	"github.com/angelia-dev/agent-example/internal/angelia"
 	"github.com/angelia-dev/agent-example/internal/guard"
 	"github.com/angelia-dev/agent-example/internal/model"
+	"github.com/angelia-dev/agent-example/internal/notes"
 	"github.com/angelia-dev/agent-example/internal/pr"
 )
 
@@ -22,6 +23,7 @@ type Loop struct {
 	Angelia   *angelia.Client
 	Model     model.Model
 	PRs       pr.Opener
+	Notes     notes.GitHub
 	Consumer  string
 	TargetDir string
 	MaxEvents int
@@ -57,7 +59,12 @@ func (l *Loop) Run(ctx context.Context) error {
 			if handled == l.MaxEvents {
 				break
 			}
-			if err := l.handle(ctx, r); err != nil {
+			err := l.handle(ctx, r)
+			if errors.Is(err, model.ErrBudget) {
+				l.logf(r, "left for the next run: %v", err)
+				return nil
+			}
+			if err != nil {
 				return fmt.Errorf("event seq %d: %w", r.Seq, err)
 			}
 			if err := l.Angelia.Ack(ctx, l.Consumer, r.Seq); err != nil {
@@ -109,9 +116,22 @@ func (l *Loop) handle(ctx context.Context, r angelia.Record) error {
 	}
 	defer func() { _ = dir.Close() }()
 
-	p, err := l.Model.Propose(ctx, model.Request{Event: e.Raw, Files: dir, Tools: model.ReadOnly(l.Angelia)})
+	text, missing, err := l.Notes.Of(ctx, e.Data)
+	if err != nil {
+		return fmt.Errorf("release notes: %w", err)
+	}
+	if missing != "" {
+		l.logf(r, "no release notes: %s", missing)
+	}
+	p, err := l.Model.Propose(ctx, model.Request{Event: e.Raw, Notes: text, Files: dir, Tools: model.ReadOnly(l.Angelia)})
+	if u := p.Usage; u.Turns > 0 {
+		l.logf(r, "model %s, %d turns, %d input tokens, %d output tokens", u.Model, u.Turns, u.InputTokens, u.OutputTokens)
+	}
 	if err != nil {
 		return fmt.Errorf("model: %w", err)
+	}
+	if p.Stopped != "" {
+		l.logf(r, "the model stopped early: %s", p.Stopped)
 	}
 	if p.Refused || len(p.Edits) == 0 {
 		l.logf(r, "skipped: the model refused or proposed no edit")

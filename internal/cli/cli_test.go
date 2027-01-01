@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,7 +181,7 @@ func TestRunWithoutModelNeverReadsOrAcks(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("ANGELIA_TOKEN", token)
 	code, _, errs := run(t, nil, "run", "--once", "--mcp-url", srv.URL)
-	if code != cli.ExitFailure || !strings.Contains(errs, "no model is configured") || requests != 0 {
+	if code != cli.ExitFailure || !strings.Contains(errs, "ANTHROPIC_API_KEY is not set") || requests != 0 {
 		t.Errorf("code %d, requests %d, %q", code, requests, errs)
 	}
 }
@@ -349,5 +350,18 @@ func TestGitUsesTheCredentialHelper(t *testing.T) {
 	config := repo.Git(repo.Dir, "config", "--local", "--list")
 	if strings.Contains(config+repo.Args(), testutil.Token) {
 		t.Error("the token is in the git configuration or in gh's arguments")
+	}
+}
+
+// An error that repeats the API key is redacted.
+func TestTheModelKeyIsNeverPrinted(t *testing.T) {
+	const key = "synthetic-anthropic-key"
+	t.Setenv("ANTHROPIC_API_KEY", key)
+	_, args := serve(t, &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}})
+	code, _, errs := run(t, testutil.Model(func(context.Context, model.Request) (model.Proposal, error) {
+		return model.Proposal{}, errors.New("401 for " + key)
+	}), args...)
+	if code != cli.ExitFailure || strings.Contains(errs, key) || !strings.Contains(errs, "401 for [redacted]") {
+		t.Errorf("code %d, %q", code, errs)
 	}
 }

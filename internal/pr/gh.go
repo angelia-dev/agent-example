@@ -111,7 +111,7 @@ var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "
 // environ is the environment of a command: no secret it does not need. The
 // GitHub token is only for the commands that talk to GitHub.
 func environ(github bool) []string {
-	drop := []string{"ANGELIA_TOKEN", "ANTHROPIC_API_KEY", "GH_REPO"}
+	drop := []string{"ANGELIA_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GH_REPO"}
 	switch {
 	case !github:
 		drop = append(drop, githubTokens...)
