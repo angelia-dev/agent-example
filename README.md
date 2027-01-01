@@ -35,7 +35,7 @@ The branch is `angelia/<watch>/<version>`. A version with characters such as `/`
 
 ## The model
 
-The default model is `claude-opus-5-6`. It requires 30-day data retention in your Anthropic organization. Set `ANGELIA_AGENT_MODEL` to use another one, for example `claude-sonnet-5-6` for a lower cost. `ANTHROPIC_API_KEY` is the only credential it uses, and the key only goes to `api.anthropic.com`: `ANTHROPIC_BASE_URL` and the other variables of the SDK are ignored.
+The default model is `claude-opus-5-5`. Set `ANGELIA_AGENT_MODEL` to select another one, for example `claude-sonnet-5-5` for a lower cost. Check its data retention terms first: `claude-opus-5-6` needs 30-day retention. `ANTHROPIC_API_KEY` is the only credential it uses, and the key only goes to `api.anthropic.com`: `ANTHROPIC_BASE_URL` and the other variables of the SDK are ignored.
 
 What the model gets:
 
@@ -57,6 +57,12 @@ The release notes come from the event. When it has none and the source is `githu
 The log shows the model, the turns and the tokens of each event. Input tokens include those read from the cache, which cost less.
 
 When the API fails with 429 or 5xx after two retries, or cannot be reached, the run stops and the next one starts again at the same event. With another 4xx, such as a wrong key or an unknown model, every run stops there until you fix it. No event is acknowledged in either case.
+
+## Security
+
+Release notes are written by strangers and can try to steer the model. Its edits stay in the target directory and in a draft pull request, so review every line before you merge.
+
+The model can also be made to copy what it can read into that pull request. `list_watches` returns **every watch of the Angelia instance**, with its package name and labels, not only the watches of this consumer. If these names are confidential, use a dedicated Angelia instance for the agent, or a private target repository.
 
 ## Development
 
