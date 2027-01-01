@@ -128,7 +128,7 @@ func TestMigrate(t *testing.T) {
 	if p.Title == "" || p.Summary == "" || p.Refused || p.Stopped != "" {
 		t.Errorf("proposal = %+v", p)
 	}
-	want := model.Usage{Model: "claude-opus-5-6", Turns: len(replies)}
+	want := model.Usage{Model: "claude-opus-5-5", Turns: len(replies)}
 	for _, r := range replies {
 		var body struct {
 			Usage struct {
@@ -230,7 +230,7 @@ func TestStops(t *testing.T) {
 		"a new stop reason":     {replies: []testutil.Reply{testutil.Message("something_new", "", 1)}, stopped: "something_new"},
 		"turn cap, no edit":     {replies: slices.Repeat([]testutil.Reply{look}, 20), stopped: "20 turns"},
 		"turn cap, an edit":     {replies: slices.Repeat([]testutil.Reply{edit}, 20), edits: 1, stopped: "20 turns"},
-		"token cap of a run":    {replies: []testutil.Reply{{Status: 200, Body: big(t, edit)}}, edits: 1, stopped: "token cap"},
+		"token cap of a run":    {replies: []testutil.Reply{big(t, edit, "input_tokens")}, edits: 1, stopped: "token cap"},
 		"finished without edit": {replies: []testutil.Reply{testutil.ToolUse(testutil.Call{Name: "finish", Input: `{"title":"t","summary":"s"}`})}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -252,13 +252,57 @@ func TestStops(t *testing.T) {
 	}
 }
 
-// big makes a reply use the whole budget of a run.
-func big(t *testing.T, r testutil.Reply) json.RawMessage {
-	s := strings.Replace(string(r.Body), `"input_tokens":100`, `"input_tokens":1000000`, 1)
+// big makes a reply use the whole budget of a run, as tokens of this kind.
+func big(t *testing.T, r testutil.Reply, kind string) testutil.Reply {
+	t.Helper()
+	const usage = `"usage":{"input_tokens":100,"output_tokens":10}`
+	counts := map[string]int{"input_tokens": 1, "output_tokens": 1}
+	counts[kind] = 1_000_000
+	s := strings.Replace(string(r.Body), usage, `"usage":`+input(t, counts), 1)
 	if s == string(r.Body) {
 		t.Fatal("no usage")
 	}
-	return json.RawMessage(s)
+	return testutil.Reply{Status: r.Status, Body: json.RawMessage(s)}
+}
+
+// Every kind of token counts.
+func TestRunCapCountsEveryToken(t *testing.T) {
+	edit := testutil.ToolUse(testutil.Call{Name: "propose_edit", Input: `{"path":"compose.yaml","content":"x"}`})
+	for _, kind := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"} {
+		api := testutil.NewClaude(t, big(t, edit, kind))
+		p, err := client(api).Propose(t.Context(), compose(t))
+		if err != nil || !strings.Contains(p.Stopped, "token cap") || p.Usage.InputTokens+p.Usage.OutputTokens < 1_000_000 {
+			t.Errorf("%s: %+v, %v", kind, p, err)
+		}
+	}
+}
+
+// The API refuses an empty text block, which would block the queue. The fake
+// API checks every request for one.
+func TestEmptyTextIsNotSent(t *testing.T) {
+	req := request(t, map[string]string{"empty": "", "blank": "\n", "a.txt": "a"})
+	req.Tools = model.ReadOnly(tools(func(string, json.RawMessage) (string, bool, error) { return "", true, nil }))
+	got := turn(t, req,
+		testutil.Call{Name: "read_file", Input: `{"path":"empty"}`},
+		testutil.Call{Name: "read_file", Input: `{"path":"blank"}`},
+		testutil.Call{Name: "propose_edit", Input: `{"path":"a.txt","content":""}`},
+		testutil.Call{Name: "read_file", Input: `{"path":"a.txt"}`},
+		testutil.Call{Name: "list_watches", Input: `{}`})
+	for i, want := range []string{"(empty)", "(empty)", "recorded", "(empty)", "(empty)"} {
+		if got[i].text() != want || got[i].IsError != (i == 4) {
+			t.Errorf("result %d = %+v", i, got[i])
+		}
+	}
+	// A dotfile is not listed, so this directory looks empty.
+	if got := turn(t, request(t, map[string]string{".keep": ""}), testutil.Call{Name: "list_files", Input: `{}`}); got[0].text() != "(empty)" || got[0].IsError {
+		t.Errorf("list_files = %+v", got)
+	}
+	api := testutil.NewClaude(t,
+		testutil.Message("tool_use", `{"type":"text","text":""},{"type":"tool_use","id":"a","name":"list_files","input":{}}`, 1),
+		testutil.Message("end_turn", "", 1))
+	if _, err := client(api).Propose(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // An event that finds the budget used is left for the next run. That run
@@ -266,7 +310,7 @@ func big(t *testing.T, r testutil.Reply) json.RawMessage {
 func TestBudgetUsedByEarlierEvents(t *testing.T) {
 	edit := testutil.ToolUse(testutil.Call{Name: "propose_edit", Input: `{"path":"compose.yaml","content":"x"}`})
 	finish := testutil.ToolUse(testutil.Call{Name: "finish", Input: `{"title":"t","summary":"s"}`})
-	api := testutil.NewClaude(t, finish, testutil.Reply{Status: 200, Body: big(t, edit)})
+	api := testutil.NewClaude(t, finish, big(t, edit, "input_tokens"))
 	c := client(api)
 	if _, err := c.Propose(t.Context(), compose(t)); err != nil {
 		t.Fatal(err)
@@ -289,7 +333,7 @@ func TestAPIErrors(t *testing.T) {
 		"overloaded":    {testutil.APIError(529), 3, "try again later"},
 		"bad request":   {testutil.APIError(400), 1, "every run will fail"},
 		"bad key":       {testutil.APIError(401), 1, "check ANTHROPIC_API_KEY"},
-		"unknown model": {testutil.APIError(404), 1, `check the model name "claude-opus-5-6"`},
+		"unknown model": {testutil.APIError(404), 1, `check the model name "claude-opus-5-5"`},
 		"not the API":   {testutil.Reply{Status: 200, Body: json.RawMessage(`{}`)}, 1, "not a message"},
 		"no tool call":  {testutil.Message("tool_use", "", 1), 1, "without a tool call"},
 	} {

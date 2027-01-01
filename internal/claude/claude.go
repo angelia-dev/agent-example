@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -14,7 +16,7 @@ import (
 )
 
 // DefaultModel is used when ANGELIA_AGENT_MODEL is not set.
-const DefaultModel = anthropic.ModelClaudeOpus5_6
+const DefaultModel = anthropic.ModelClaudeOpus5_5
 
 // Limits.
 const (
@@ -108,7 +110,7 @@ func (c *Client) Propose(ctx context.Context, req model.Request) (model.Proposal
 			if len(results) == 0 {
 				return p, errors.New("the Claude API sent a tool_use stop without a tool call")
 			}
-			params.Messages = append(params.Messages, resp.ToParam(), anthropic.NewUserMessage(results...))
+			params.Messages = append(params.Messages, replay(resp), anthropic.NewUserMessage(results...))
 		case anthropic.StopReasonRefusal:
 			p.Refused = true
 			p.Stopped = fmt.Sprintf("refusal, category %q", resp.StopDetails.Category)
@@ -126,6 +128,16 @@ func (c *Client) Propose(ctx context.Context, req model.Request) (model.Proposal
 		p.Summary = "The model stopped before it finished: " + p.Stopped + ". This change can be incomplete."
 	}
 	return p, nil
+}
+
+// replay returns the answer as the next message of the conversation. The API
+// can send an empty text block but refuses to get one back.
+func replay(resp *anthropic.Message) anthropic.MessageParam {
+	m := resp.ToParam()
+	m.OfAssistant.Content = slices.DeleteFunc(m.OfAssistant.Content, func(b anthropic.ContentBlockParamUnion) bool {
+		return b.OfText != nil && strings.TrimSpace(b.OfText.Text) == ""
+	})
+	return m
 }
 
 func (c *Client) count(u *model.Usage, got anthropic.Usage) {

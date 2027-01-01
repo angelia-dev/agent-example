@@ -15,12 +15,16 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	// Without a key there is no model, and run refuses to start.
-	var m model.Model
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
-		m = claude.New(key, os.Getenv("ANGELIA_AGENT_MODEL"))
-	}
-	code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr, m)
+	code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr, newModel())
 	stop()
 	os.Exit(code)
+}
+
+// newModel returns nil without a key, and then run refuses to start.
+func newModel() model.Model {
+	key := os.Getenv("ANTHROPIC_API_KEY")
+	if key == "" {
+		return nil
+	}
+	return claude.New(key, os.Getenv("ANGELIA_AGENT_MODEL"))
 }

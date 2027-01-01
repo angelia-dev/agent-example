@@ -487,7 +487,7 @@ func TestWorktreeComesFromTheFetchedBase(t *testing.T) {
 // other secrets. The author does not come from the user's environment.
 func TestSecretsAndIdentityOfGitAndGH(t *testing.T) {
 	e := newEnv(t, testutil.Event(1, "widget", "1.1.0"))
-	for _, name := range []string{"ANGELIA_TOKEN", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_REPO", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+	for _, name := range []string{"ANGELIA_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_REPO", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(name, "synthetic")
 	}
 	if err := e.run(t, testutil.Bump(), 5); err != nil {

@@ -117,6 +117,9 @@ func (s *session) run(ctx context.Context, content []anthropic.ContentBlockUnion
 		case use.Name == "finish":
 			finish = len(results)
 		}
+		if strings.TrimSpace(text) == "" {
+			text = "(empty)" // the API refuses an empty text block
+		}
 		s.returned += len(text)
 		results = append(results, anthropic.NewToolResultBlock(use.ID, text, err != nil))
 	}

@@ -11,7 +11,7 @@ import (
 )
 
 // fakeEnv names the secrets a command got.
-const fakeEnv = `${ANGELIA_TOKEN:+angelia }${ANTHROPIC_API_KEY:+anthropic }${GH_TOKEN:+gh }${GITHUB_TOKEN:+github }${GH_REPO:+ghrepo}`
+const fakeEnv = `${ANGELIA_TOKEN:+angelia }${ANTHROPIC_API_KEY:+anthropic }${ANTHROPIC_AUTH_TOKEN:+anthropic-auth }${GH_TOKEN:+gh }${GITHUB_TOKEN:+github }${GH_REPO:+ghrepo}`
 
 // fakeGH records its arguments and environment. It accepts only the
 // repository in the file repo, and filters by --head and --state like gh. A
