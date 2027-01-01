@@ -2,14 +2,32 @@ package pr
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/angelia-dev/agent-example/internal/angelia"
 )
 
-// maxSummary keeps the body under GitHub's limit of 65536 characters.
-const maxSummary = 10000
+// Limits in runes. With them the body stays under GitHub's limit of 65536
+// characters.
+const (
+	maxSummary = 10000
+	maxCell    = 2000
+	maxTicks   = 10 // a longer run of backticks is shortened
+)
+
+var ticks = regexp.MustCompile("`{11,}")
+
+// bounded makes untrusted text safe to put in code: no control character, no
+// working mention, no long run of backticks and at most limit runes.
+func bounded(s string, limit int) string {
+	s = ticks.ReplaceAllString(defuse(clean(s)), strings.Repeat("`", maxTicks))
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit]) + "\n[cut]"
+	}
+	return s
+}
 
 const warning = "> [!WARNING]\n" +
 	"> A language model wrote this change from untrusted upstream data. Review every line before you merge."
@@ -42,11 +60,8 @@ func Body(e angelia.Event, summary string, files []string) string {
 		}
 		fmt.Fprintf(&b, "| %s | %s |\n", row.name, value)
 	}
-	if r := []rune(summary); len(r) > maxSummary {
-		summary = string(r[:maxSummary]) + "\n[cut]"
-	}
 	fmt.Fprintf(&b, "\n## Summary from the model\n\n%s\n\n## Changed files\n\n%s\n",
-		fence(summary), fence(strings.Join(files, "\n")))
+		fence(bounded(summary, maxSummary)), fence(bounded(strings.Join(files, "\n"), maxSummary)))
 	return b.String()
 }
 
@@ -92,7 +107,7 @@ func backticks(s string) int {
 
 // cell renders untrusted text as a code span in a table cell.
 func cell(s string) string {
-	s = defuse(strings.Join(strings.Fields(clean(s)), " "))
+	s = strings.Join(strings.Fields(bounded(s, maxCell)), " ")
 	if s == "" {
 		return ""
 	}
@@ -107,9 +122,8 @@ func cell(s string) string {
 	return q + " " + s + " " + q
 }
 
-// fence puts untrusted text in a code block that its content cannot close.
+// fence puts bounded text in a code block that its content cannot close.
 func fence(s string) string {
-	s = defuse(clean(s))
 	q := strings.Repeat("`", max(3, backticks(s)+1))
 	return q + "text\n" + s + "\n" + q
 }

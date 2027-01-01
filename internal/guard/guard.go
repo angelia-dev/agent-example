@@ -17,6 +17,7 @@ import (
 const (
 	MaxFiles = 20
 	MaxBytes = 200 << 10
+	MaxPath  = 255
 )
 
 // ErrRejected marks a path or an edit that breaks a rule.
@@ -36,11 +37,10 @@ type Dir struct {
 
 // Open opens the target directory of the checkout at repo. Close it when done.
 func Open(repo, target string) (*Dir, error) {
+	// checkPath also refuses ".", the whole repository.
 	target = path.Clean(target)
-	if target != "." {
-		if err := checkPath(target); err != nil {
-			return nil, fmt.Errorf("target directory: %w", err)
-		}
+	if err := checkPath(target); err != nil {
+		return nil, fmt.Errorf("target directory: %w", err)
 	}
 	root, err := os.OpenRoot(repo)
 	if err != nil {
@@ -64,7 +64,7 @@ func (d *Dir) Close() error { return d.root.Close() }
 // checkPath refuses absolute paths, "..", dotfiles, dot directories and
 // workflow directories.
 func checkPath(p string) error {
-	if !fs.ValidPath(p) || p == "." || strings.ContainsAny(p, "\\\x00\n\r") {
+	if !fs.ValidPath(p) || p == "." || len(p) > MaxPath || strings.ContainsAny(p, "\\\x00\n\r") {
 		return fmt.Errorf("%w: %q is not a plain relative path", ErrRejected, p)
 	}
 	for _, part := range strings.Split(p, "/") {
@@ -92,6 +92,17 @@ func (d *Dir) lstat(p string) (fs.FileInfo, error) {
 	return info, nil
 }
 
+// inGitlink reports whether a directory above p is a submodule. The checkout
+// is fresh, where only a submodule that is not cloned is an empty directory.
+func (d *Dir) inGitlink(p string) bool {
+	for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+		if entries, err := fs.ReadDir(d.root.FS(), dir); err == nil && len(entries) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // resolve checks a path of the model and returns it relative to the checkout.
 // info is nil when the file does not exist yet.
 func (d *Dir) resolve(p string) (full string, info fs.FileInfo, err error) {
@@ -99,6 +110,9 @@ func (d *Dir) resolve(p string) (full string, info fs.FileInfo, err error) {
 		return "", nil, err
 	}
 	full = path.Join(d.target, p)
+	if d.inGitlink(full) {
+		return "", nil, fmt.Errorf("%w: %q is in a submodule", ErrRejected, p)
+	}
 	info, err = d.lstat(full)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

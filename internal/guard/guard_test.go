@@ -30,16 +30,22 @@ func repo(t *testing.T) (root string, dir *guard.Dir) {
 	write(filepath.Join(root, "sample", "big.txt"), strings.Repeat("a", guard.MaxBytes+1))
 	write(filepath.Join(root, "README.md"), "readme")
 	write(filepath.Join(outside, "file"), "outside")
+	write(filepath.Join(root, "sample", "sub", "f"), "f")
 	for name, target := range map[string]string{
 		"out":     outside,
 		"outfile": filepath.Join(outside, "file"),
 		"up":      "../README.md",
 		"inside":  "compose.yaml",
 		"dangle":  filepath.Join(outside, "new"),
+		"linkdir": "sub",
 	} {
 		if err := os.Symlink(target, filepath.Join(root, "sample", name)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A submodule that is not cloned is an empty directory.
+	if err := os.Mkdir(filepath.Join(root, "sample", "module"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	dir, err := guard.Open(root, "sample/")
 	if err != nil {
@@ -54,8 +60,8 @@ func TestRefusedPaths(t *testing.T) {
 	for _, path := range []string{
 		"", ".", "..", "../README.md", "a/../../README.md", "/etc/passwd", "a//b", `a\b`, "a\nb",
 		".env", ".git/config", "a/.hidden", ".github/workflows/ci.yml", "workflows/ci.yml", "a/Workflows/x",
-		"out/file", "out/new", "outfile", "up", "inside", "dangle", "compose.yaml/x",
-		strings.Repeat("n", 300),
+		"out/file", "out/new", "linkdir/f", "linkdir/new", "module/f", "module/a/b", "outfile", "up", "inside", "dangle", "compose.yaml/x",
+		strings.Repeat("n", 300), strings.Repeat("d/", 128) + "f",
 	} {
 		if _, err := dir.Apply([]guard.Edit{{Path: "ok.txt"}, {Path: path, Content: []byte("x")}}); !errors.Is(err, guard.ErrRejected) {
 			t.Errorf("Apply(%q) = %v, want rejected", path, err)
@@ -115,7 +121,7 @@ func TestApplyReadList(t *testing.T) {
 		t.Errorf("missing: %v", err)
 	}
 	list, err := dir.List()
-	if err != nil || !slices.Equal(list, []string{"big.txt", "compose.yaml", "new/file.yaml"}) {
+	if err != nil || !slices.Equal(list, []string{"big.txt", "compose.yaml", "new/file.yaml", "sub/f"}) {
 		t.Fatalf("list = %v, %v", list, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "README.md")); string(b) != "readme" {
@@ -128,7 +134,7 @@ func TestBadTargetDirectory(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"..", "../x", "/tmp", ".github", "linked", "README.md", "missing"} {
+	for _, target := range []string{"", ".", "sample/..", "..", "../x", "/tmp", ".github", "linked", "README.md", "missing"} {
 		if d, err := guard.Open(root, target); err == nil {
 			_ = d.Close()
 			t.Errorf("Open(%q) accepted", target)

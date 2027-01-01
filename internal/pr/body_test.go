@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/angelia-dev/agent-example/internal/angelia"
+	"github.com/angelia-dev/agent-example/internal/guard"
 	"github.com/angelia-dev/agent-example/internal/pr"
 )
 
@@ -55,6 +56,23 @@ func TestBodyGolden(t *testing.T) {
 func TestLongSummaryIsCut(t *testing.T) {
 	if b := pr.Body(hostile(), strings.Repeat("é", 70000), nil); len([]rune(b)) > 12000 || !strings.Contains(b, "[cut]") {
 		t.Errorf("%d runes", len([]rune(b)))
+	}
+}
+
+// Every field at its largest, with the characters that grow the most.
+func TestWorstCaseBodyFitsGitHub(t *testing.T) {
+	for _, unit := range []string{"`", "@", "|", "x", strings.Repeat("`", 11) + "@"} {
+		s := strings.Repeat(unit, 70000)
+		e := hostile()
+		e.Subject, e.Data.Package, e.Data.Version, e.Data.Watch.Name = s, s, s, s
+		e.Data.PURL, e.Data.URLs = &s, angelia.URLs{Release: &s, Changelog: &s, Artifact: &s, Repository: &s}
+		var files []string
+		for range guard.MaxFiles {
+			files = append(files, "sample/"+strings.Repeat(unit, guard.MaxPath)[:guard.MaxPath])
+		}
+		if n := len([]rune(pr.Body(e, s, files))); n >= 65536 {
+			t.Errorf("%q: %d characters", unit, n)
+		}
 	}
 }
 

@@ -1,17 +1,25 @@
 // Package pr opens the draft pull request of a release.
 package pr
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
-// Label is put on every pull request of the agent. It must exist in the
-// repository.
+// ErrNoChange means that git sees no difference in the changed files, for
+// example when only line endings that it normalises differ.
+var ErrNoChange = errors.New("no change to commit")
+
+// Label is put on every pull request of the agent, when the repository has
+// it.
 const Label = "angelia-agent"
 
 // Opener finds and opens pull requests.
 type Opener interface {
-	// Find reports whether a pull request for the event already exists on
-	// branch. It fails when another open pull request uses the branch.
-	Find(ctx context.Context, branch, eventID string) (bool, error)
+	// Find reports whether the agent already opened a pull request on branch,
+	// for this event or an earlier one of the same release. It fails when
+	// someone else's open pull request uses the branch.
+	Find(ctx context.Context, branch string) (bool, error)
 	// Checkout gives a fresh copy of the base branch.
 	Checkout(ctx context.Context) (Checkout, error)
 }

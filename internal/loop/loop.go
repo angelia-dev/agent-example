@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strings"
 
 	"github.com/angelia-dev/agent-example/internal/angelia"
 	"github.com/angelia-dev/agent-example/internal/guard"
@@ -29,44 +28,28 @@ type Loop struct {
 	Log       io.Writer
 }
 
-var (
-	ulid = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
-	// A version is used in a branch name, so only these characters pass.
-	safeVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
-)
-
-// branch returns angelia/<watch>/<version>, if both can be part of a branch
-// name.
-func branch(watch, version string) (string, bool) {
-	for _, s := range []string{watch, version} {
-		// git refuses "..", a final "." and a final ".lock".
-		if strings.Contains(s, "..") || strings.HasSuffix(s, ".") || strings.HasSuffix(s, ".lock") {
-			return "", false
-		}
-	}
-	if !angelia.ValidName(watch) || !safeVersion.MatchString(version) {
-		return "", false
-	}
-	return "angelia/" + watch + "/" + version, true
-}
+var ulid = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 
 // Run handles up to MaxEvents events in seq order.
 func (l *Loop) Run(ctx context.Context) error {
-	scanned := int64(-1)
+	acked := int64(-1) // the last position acknowledged in this run
 	for handled := 0; handled < l.MaxEvents; {
 		page, err := l.Angelia.EventsSince(ctx, l.Consumer, min(l.MaxEvents-handled, 100))
 		if err != nil {
 			return err
 		}
 		if len(page.Items) == 0 {
-			// The server scanned events that the filter leaves out. Without
-			// this ack the next read would scan them again, for ever.
-			if !page.HasMore || page.NextAfter <= scanned {
+			// The server scanned events that the filter leaves out. Move the
+			// cursor past them, or a quiet consumer falls behind retention.
+			if page.NextAfter <= acked {
 				return nil
 			}
-			scanned = page.NextAfter
-			if err := l.Angelia.Ack(ctx, l.Consumer, page.NextAfter); err != nil {
+			acked = page.NextAfter
+			if err := l.Angelia.Ack(ctx, l.Consumer, acked); err != nil {
 				return err
+			}
+			if !page.HasMore {
+				return nil
 			}
 			continue
 		}
@@ -80,6 +63,7 @@ func (l *Loop) Run(ctx context.Context) error {
 			if err := l.Angelia.Ack(ctx, l.Consumer, r.Seq); err != nil {
 				return fmt.Errorf("event seq %d: %w", r.Seq, err)
 			}
+			acked = r.Seq
 			handled++
 		}
 	}
@@ -100,12 +84,8 @@ func (l *Loop) handle(ctx context.Context, r angelia.Record) error {
 	if !ulid.MatchString(e.ID) {
 		return errors.New("the event id is not a ULID")
 	}
-	name, ok := branch(e.Data.Watch.Name, e.Data.Version)
-	if !ok {
-		l.logf(r, "skipped: watch %q version %q cannot be used in a branch name; handle this release by hand", e.Data.Watch.Name, e.Data.Version)
-		return nil
-	}
-	found, err := l.PRs.Find(ctx, name, e.ID)
+	name := branch(e.Data.Watch.Name, e.Data.Version)
+	found, err := l.PRs.Find(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -163,6 +143,10 @@ func (l *Loop) handle(ctx context.Context, r angelia.Record) error {
 		Body:    pr.Body(e, p.Summary, files),
 		Files:   files,
 	})
+	if errors.Is(err, pr.ErrNoChange) {
+		l.logf(r, "skipped: no applicable change once git has normalised the files")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
