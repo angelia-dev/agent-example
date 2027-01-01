@@ -12,6 +12,9 @@
 
 # CI, dependencies and governance
 /.github/            @mmornati
+/Makefile            @mmornati
+/scripts/            @mmornati
+/e2e/                @mmornati
 /go.mod              @mmornati
+/go.sum              @mmornati
 /AGENTS.md           @mmornati
-/CODEOWNERS          @mmornati

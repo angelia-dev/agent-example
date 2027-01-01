@@ -18,7 +18,7 @@ bin/angelia-agent run --once              # needs a model (82-C)
 
 `run --once` starts `angelia mcp` from `PATH` (Angelia v0.4.0), or uses `/mcp` with `--mcp-url`. It handles up to `--max-events` events (default 5) in order, edits only `--target-dir` (default `sample`) and targets `--base` (default: the current branch) of the clone in `--repo-dir`.
 
-It needs `git`, `gh` with `GH_TOKEN`, and the label `angelia-agent` in the repository. Git gets the token from `gh`.
+It needs `git` and `gh` with `GH_TOKEN`; git gets the token from `gh`. Pull requests are opened in the repository of `origin`, with the label `angelia-agent` if the repository has it. `init`, and `run` without `--mcp-url`, need `ANGELIA_SERVER` or `--server`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -27,7 +27,9 @@ It needs `git`, `gh` with `GH_TOKEN`, and the label `angelia-agent` in the repos
 | 2 | the token needs the write scope |
 | 3 | the consumer fell behind retention; the message names `oldest_seq` |
 
-An event is skipped, and acknowledged, when the model refuses or proposes nothing, when the path guard refuses an edit, or when the version or watch name cannot be part of a branch name. The log says which.
+An event is skipped, and acknowledged, when the model refuses or proposes nothing, when the path guard refuses an edit, or when git sees no change. The log says which. A release that already has a pull request of the agent is skipped too.
+
+The branch is `angelia/<watch>/<version>`. A version with characters such as `/` or `@` is encoded and ends in a short hash.
 
 ## Development
 
