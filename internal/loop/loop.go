@@ -1,7 +1,7 @@
 // Package loop handles release events one at a time and acknowledges each one
 // only after it is handled: its pull request exists, or it is deliberately
 // skipped. Any other failure stops the run, so the next run starts again at
-// the same event.
+// the same event. A dry run acknowledges nothing.
 package loop
 
 import (
@@ -27,7 +27,10 @@ type Loop struct {
 	Consumer  string
 	TargetDir string
 	MaxEvents int
-	Log       io.Writer
+	// DryRun acknowledges nothing and looks at one page only, because without
+	// an acknowledgement the next page would be the same one.
+	DryRun bool
+	Log    io.Writer
 }
 
 var ulid = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
@@ -41,6 +44,10 @@ func (l *Loop) Run(ctx context.Context) error {
 			return err
 		}
 		if len(page.Items) == 0 {
+			if l.DryRun {
+				_, _ = fmt.Fprintf(l.Log, "dry run: no pending event on the first page (more pages: %t)\n", page.HasMore)
+				return nil
+			}
 			// The server scanned events that the filter leaves out. Move the
 			// cursor past them, or a quiet consumer falls behind retention.
 			if page.NextAfter <= acked {
@@ -67,11 +74,17 @@ func (l *Loop) Run(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("event seq %d: %w", r.Seq, err)
 			}
+			handled++
+			if l.DryRun {
+				continue
+			}
 			if err := l.Angelia.Ack(ctx, l.Consumer, r.Seq); err != nil {
 				return fmt.Errorf("event seq %d: %w", r.Seq, err)
 			}
 			acked = r.Seq
-			handled++
+		}
+		if l.DryRun {
+			return nil
 		}
 	}
 	return nil
@@ -169,6 +182,10 @@ func (l *Loop) handle(ctx context.Context, r angelia.Record) error {
 	}
 	if err != nil {
 		return err
+	}
+	if l.DryRun {
+		l.logf(r, "dry run: nothing pushed, opened or acknowledged")
+		return nil
 	}
 	l.logf(r, "opened %s", url)
 	return nil

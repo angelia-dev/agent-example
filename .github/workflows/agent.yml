@@ -1,0 +1,86 @@
+# Runs the agent on this repository. Setup: "Scheduled workflow" in README.md.
+name: agent
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      init:
+        description: Create or update the consumer before the run
+        type: boolean
+        default: false
+      start:
+        description: Where a new consumer starts (ignored when it exists)
+        type: choice
+        options: [latest, earliest]
+        default: latest
+      watch:
+        description: The watch that the consumer follows
+        default: angelia
+
+permissions:
+  contents: read
+
+# One run at a time: two would handle the same events.
+concurrency:
+  group: agent
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    # Skipped until the repository is set up, in forks too.
+    if: vars.ANGELIA_SERVER != '' && vars.AGENT_APP_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          # A job with secrets builds without a shared cache.
+          cache: false
+      - name: Build the agent
+        run: make build
+      - name: Install angelia
+        env:
+          VERSION: 0.4.0
+          # From checksums.txt of the release.
+          SHA256: e548a7687862bbfb8e72bc58911f34489ad957a91f1feb3759b5d5b8fcedb64d
+        run: |
+          file="angelia_${VERSION}_linux_amd64.tar.gz"
+          mkdir "$RUNNER_TEMP/angelia"
+          cd "$RUNNER_TEMP/angelia"
+          curl -fsSLO "https://github.com/angelia-dev/angelia/releases/download/v${VERSION}/${file}"
+          echo "${SHA256}  ${file}" | sha256sum -c -
+          tar -xzf "$file" angelia
+          echo "$PWD" >> "$GITHUB_PATH"
+      # A token of a GitHub App, not GITHUB_TOKEN, so that CI runs on the pull
+      # request. It is for this repository only.
+      - name: Token for the pull request
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          # Takes the App ID or the client ID.
+          client-id: ${{ vars.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Run the agent
+        env:
+          ANGELIA_SERVER: ${{ vars.ANGELIA_SERVER }}
+          ANGELIA_TOKEN: ${{ secrets.ANGELIA_TOKEN }}
+          ANGELIA_AGENT_MODEL: ${{ vars.ANGELIA_AGENT_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          INIT: ${{ inputs.init }}
+          START: ${{ inputs.start }}
+          WATCH: ${{ inputs.watch }}
+        run: |
+          if [[ "$INIT" == true ]]; then
+            bin/angelia-agent init --watch "$WATCH" --start "$START"
+          fi
+          bin/angelia-agent run --once

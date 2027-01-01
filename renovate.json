@@ -16,6 +16,11 @@
       "pinDigests": true,
       "groupName": "GitHub Actions",
       "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "The sample and the quick start pin older releases on purpose",
+      "matchFileNames": ["sample/**", "quickstart/**"],
+      "enabled": false
     }
   ]
 }

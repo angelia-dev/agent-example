@@ -1,0 +1,63 @@
+# Angelia and the agent, with no inbound endpoint anywhere: no port is published.
+# The agent runs every 15 minutes. Setup: "Compose sidecar" in ../README.md.
+services:
+  # A new named volume is owned by root, and the image runs as uid 65532.
+  volume-init:
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ["chown", "-R", "65532:65532", "/var/lib/angelia"]
+    volumes:
+      - angelia-data:/var/lib/angelia
+
+  angelia:
+    image: ghcr.io/angelia-dev/angelia:0.4.0@sha256:579940b84f03a886408a484113ea8b21a3adb3633fd3dfc478e4cfd1def89975
+    command: ["serve", "--config", "/etc/angelia/angelia.yaml", "--watches", "/etc/angelia/watches.yaml"]
+    environment:
+      ANGELIA_CONFIG: /etc/angelia/angelia.yaml
+    volumes:
+      - ./angelia.yaml:/etc/angelia/angelia.yaml:ro
+      - ./watches.yaml:/etc/angelia/watches.yaml:ro
+      - angelia-data:/var/lib/angelia
+    networks:
+      - private
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # The agent shares the network of angelia and reaches it on 127.0.0.1. The
+    # token is never sent over a network, which is why plain HTTP is accepted.
+    network_mode: "service:angelia"
+    # ANGELIA_TOKEN, GH_TOKEN, ANTHROPIC_API_KEY and REPOSITORY_URL. Git
+    # ignores the file.
+    env_file: .env
+    environment:
+      ANGELIA_SERVER: http://127.0.0.1:8080
+    command:
+      - sh
+      - -c
+      - |
+        while wget -q -O /dev/null http://127.0.0.1:8080/healthz; do
+          { [ -d repo/.git ] || git -c credential.helper='!gh auth git-credential' clone "$$REPOSITORY_URL" repo; } &&
+            angelia-agent run --once --repo-dir repo --mcp-url http://127.0.0.1:8080/mcp ||
+            echo "the run failed, trying again in 15 minutes"
+          sleep 900
+        done
+        # A restarted angelia has a new network. Exit, and Docker starts the
+        # agent again inside it.
+        echo "angelia does not answer, restarting"
+        sleep 5
+        exit 1
+    init: true
+    depends_on:
+      - angelia
+    restart: unless-stopped
+
+networks:
+  private:
+
+volumes:
+  angelia-data:

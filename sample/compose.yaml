@@ -1,0 +1,31 @@
+# The sample target: a small Angelia deployment that the agent migrates.
+#
+# It is ONE RELEASE BEHIND ON PURPOSE, so that there is something to migrate.
+# When the agent's pull request is merged, it catches up.
+#
+# The digest wins over the tag. Change them together, or remove the digest:
+# CI refuses a digest that is not the one of the tag.
+services:
+  # A new named volume is owned by root, and the image runs as uid 65532.
+  volume-init:
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ["chown", "-R", "65532:65532", "/var/lib/angelia"]
+    volumes:
+      - angelia-data:/var/lib/angelia
+
+  angelia:
+    image: ghcr.io/angelia-dev/angelia:0.3.0@sha256:658e1ac62feb51e5932aa834e4ae23936add030f783bd6c04e953406dda5ffbd
+    command: ["serve", "--config", "/etc/angelia/angelia.yaml", "--watches", "/etc/angelia/watches.yaml"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./angelia.yaml:/etc/angelia/angelia.yaml:ro
+      - ./watches.yaml:/etc/angelia/watches.yaml:ro
+      - angelia-data:/var/lib/angelia
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  angelia-data:

@@ -26,9 +26,10 @@ type consumerWrite struct {
 }
 
 // PutConsumer creates or updates the consumer for new releases of the watches
-// (all watches when none is named). It never moves the cursor. It returns the
+// (all watches when none is named). start is "latest" or "earliest" and counts
+// only when the consumer is created: this never moves a cursor. It returns the
 // Angelia-Change header: created, updated or unchanged.
-func PutConsumer(ctx context.Context, server, token, name string, watches []string) (string, error) {
+func PutConsumer(ctx context.Context, server, token, name, start string, watches []string) (string, error) {
 	u, err := checkURL(server)
 	if err != nil {
 		return "", err
@@ -38,7 +39,7 @@ func PutConsumer(ctx context.Context, server, token, name string, watches []stri
 			return "", fmt.Errorf("invalid consumer or watch name %q", n)
 		}
 	}
-	w := consumerWrite{Start: "latest"}
+	w := consumerWrite{Start: start}
 	w.Filter.Watch = watches
 	w.Filter.Type = []string{"release.published"}
 	body, err := json.Marshal(w)

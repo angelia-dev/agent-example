@@ -16,6 +16,7 @@
 /.github/            @mmornati
 /Makefile            @mmornati
 /scripts/            @mmornati
+/deploy/             @mmornati
 /e2e/                @mmornati
 /go.mod              @mmornati
 /go.sum              @mmornati

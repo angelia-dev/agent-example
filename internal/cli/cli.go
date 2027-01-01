@@ -32,8 +32,8 @@ const (
 const defaultConsumer = "migration-agent"
 
 var errUsage = errors.New(`usage:
-  angelia-agent init [--server URL] [--consumer NAME] [--watch NAME]...
-  angelia-agent run --once [flags]   (angelia-agent run --help lists them)
+  angelia-agent init [--server URL] [--consumer NAME] [--watch NAME]... [--start latest|earliest]
+  angelia-agent run --once [--dry-run] [flags]   (angelia-agent run --help lists them)
 
 Environment: ANGELIA_SERVER, ANGELIA_TOKEN (write scope), GH_TOKEN,
   ANTHROPIC_API_KEY, ANGELIA_AGENT_MODEL (optional)`)
@@ -48,7 +48,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, m model.M
 		case "init":
 			err = runInit(ctx, args[1:], stdout, stderr)
 		case "run":
-			err = runOnce(ctx, args[1:], stderr, m)
+			err = runOnce(ctx, args[1:], stdout, stderr, m)
 		}
 	}
 	if err == nil || errors.Is(err, flag.ErrHelp) {
@@ -108,8 +108,12 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		watches = append(watches, v)
 		return nil
 	})
+	start := fs.String("start", "latest", "where a new consumer starts: latest or earliest\n(ignored when the consumer exists)")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *start != "latest" && *start != "earliest" {
+		return errors.New("--start must be latest or earliest")
 	}
 	token := os.Getenv("ANGELIA_TOKEN")
 	if token == "" {
@@ -119,7 +123,7 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	change, err := angelia.PutConsumer(ctx, server, token, *o.consumer, watches)
+	change, err := angelia.PutConsumer(ctx, server, token, *o.consumer, *start, watches)
 	if err != nil {
 		return err
 	}
@@ -127,9 +131,10 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	return err
 }
 
-func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model) error {
+func runOnce(ctx context.Context, args []string, stdout, stderr io.Writer, m model.Model) error {
 	fs, o := flags("run", stderr)
 	once := fs.Bool("once", false, "handle the pending events and exit (required)")
+	dryRun := fs.Bool("dry-run", false, "print the pull requests instead of opening them: nothing is\npushed or acknowledged (the model is still called)")
 	maxEvents := fs.Int("max-events", 5, "most events to handle in this run")
 	mcpURL := fs.String("mcp-url", "", "use the HTTP MCP endpoint, such as https://angelia.example.com/mcp, instead of `angelia mcp`")
 	repo := fs.String("repo-dir", ".", "clone of the repository to migrate")
@@ -150,7 +155,13 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 		return errors.New("ANTHROPIC_API_KEY is not set, so no event is read or acknowledged")
 	}
 
-	prs, err := pr.NewGH(ctx, *repo, *base)
+	var prs pr.Opener
+	var err error
+	if *dryRun {
+		prs, err = pr.NewDryRun(ctx, *repo, *base, stdout)
+	} else {
+		prs, err = pr.NewGH(ctx, *repo, *base)
+	}
 	if err != nil {
 		return err
 	}
@@ -173,7 +184,7 @@ func runOnce(ctx context.Context, args []string, stderr io.Writer, m model.Model
 	defer func() { _ = client.Close() }()
 	l := &loop.Loop{
 		Angelia: client, Model: m, PRs: prs, Notes: notes.GitHub{Token: os.Getenv("GH_TOKEN")},
-		Consumer: *o.consumer, TargetDir: *target, MaxEvents: *maxEvents, Log: stderr,
+		Consumer: *o.consumer, TargetDir: *target, MaxEvents: *maxEvents, DryRun: *dryRun, Log: stderr,
 	}
 	return l.Run(ctx)
 }

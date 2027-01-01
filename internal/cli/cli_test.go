@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -402,5 +403,78 @@ func TestReleaseNotesAreReadWithGHToken(t *testing.T) {
 	}), args...)
 	if code != cli.ExitOK || auth != "Bearer "+testutil.Token {
 		t.Errorf("code %d, token sent: %v, %q", code, auth != "", errs)
+	}
+}
+
+// A dry run runs no gh command, contacts no remote, needs no GH_TOKEN and never
+// acknowledges, so the same events are still there afterwards.
+func TestDryRun(t *testing.T) {
+	fake := &testutil.Angelia{Events: []map[string]any{
+		testutil.Event(1, "widget", "1.1.0"),
+		testutil.Event(2, "widget", "1.2.0"),
+	}}
+	repo, args := serve(t, fake)
+	repo.Git(repo.Dir, "remote", "set-url", "origin", "https://unreachable.invalid/acme/repo.git")
+	t.Setenv("GH_TOKEN", "")
+	branches := repo.Branches()
+	for range 2 {
+		code, out, errs := run(t, testutil.Bump(), append(args, "--dry-run")...)
+		if code != cli.ExitOK {
+			t.Fatalf("code %d: %q", code, errs)
+		}
+		for _, want := range []string{
+			"Branch: angelia/widget/1.1.0\n", "Branch: angelia/widget/1.2.0\n", "Title: ",
+			"<!-- angelia-event: " + testutil.EventID(1), "diff --git a/sample/", "\n+",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+		}
+		if !strings.Contains(errs, "dry run: nothing pushed") {
+			t.Errorf("stderr = %q", errs)
+		}
+	}
+	if fake.Called("ack_event") != 0 || repo.Created() != 0 || repo.Args() != "" {
+		t.Errorf("acks %d, pull requests %d, gh %q", fake.Called("ack_event"), repo.Created(), repo.Args())
+	}
+	if got := repo.Branches(); !slices.Equal(got, branches) {
+		t.Errorf("origin has branches %v, had %v", got, branches)
+	}
+	if got := repo.Git(repo.Dir, "worktree", "list"); strings.Count(got, "\n") > 1 || repo.Git(repo.Dir, "status", "--porcelain") != "" {
+		t.Errorf("the clone changed: %q", got)
+	}
+}
+
+func TestDryRunWithoutEventsNeverAcks(t *testing.T) {
+	fake := &testutil.Angelia{}
+	_, args := serve(t, fake)
+	code, out, errs := run(t, testutil.Bump(), append(args, "--dry-run", "--base", "main")...)
+	if code != cli.ExitOK || out != "" || !strings.Contains(errs, "no pending event") || fake.Called("ack_event") != 0 {
+		t.Errorf("code %d, out %q, err %q", code, out, errs)
+	}
+	if code, _, errs := run(t, testutil.Bump(), append(args, "--dry-run", "--base", "-x")...); code != cli.ExitFailure {
+		t.Errorf("bad base: %d %q", code, errs)
+	}
+}
+
+func TestInitStart(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Angelia-Change", "created")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	t.Setenv("ANGELIA_SERVER", srv.URL)
+	t.Setenv("ANGELIA_TOKEN", token)
+	if code, _, errs := run(t, nil, "init", "--start", "earliest"); code != cli.ExitOK {
+		t.Fatalf("code %d: %q", code, errs)
+	}
+	if code, _, errs := run(t, nil, "init", "--start", "now"); code != cli.ExitFailure || !strings.Contains(errs, "latest or earliest") {
+		t.Errorf("code %d: %q", code, errs)
+	}
+	if len(bodies) != 1 || bodies[0] != `{"filter":{"type":["release.published"]},"start":"earliest"}` {
+		t.Errorf("bodies = %q", bodies)
 	}
 }
