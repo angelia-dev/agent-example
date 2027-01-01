@@ -1,0 +1,20 @@
+# Changes here need the maintainer's review (AGENTS.md, "Review").
+
+# What the model may read, write and call
+/internal/model/     @mmornati
+/internal/guard/     @mmornati
+/internal/loop/      @mmornati
+
+# Tokens, git, pull requests and untrusted text
+/internal/angelia/   @mmornati
+/internal/pr/        @mmornati
+/internal/cli/       @mmornati
+
+# CI, dependencies and governance
+/.github/            @mmornati
+/Makefile            @mmornati
+/scripts/            @mmornati
+/e2e/                @mmornati
+/go.mod              @mmornati
+/go.sum              @mmornati
+/AGENTS.md           @mmornati
