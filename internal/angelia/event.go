@@ -45,6 +45,13 @@ type Data struct {
 	PURL    *string `json:"purl"`
 	URLs    URLs    `json:"urls"`
 	Watch   Watch   `json:"watch"`
+	Notes   *Notes  `json:"notes"`
+}
+
+// Notes are the release notes of an event, null when Angelia has none.
+type Notes struct {
+	Body      string `json:"body"`
+	Truncated bool   `json:"truncated"`
 }
 
 // URLs are the links of a release. Each one can be null.

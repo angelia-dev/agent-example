@@ -6,7 +6,7 @@ GOLANGCI_LINT         ?= golangci-lint
 GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION   := v1.9.0
 
-.PHONY: help build test cover e2e lint lint-tools vuln clean
+.PHONY: help build test cover e2e record lint lint-tools vuln clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -25,6 +25,9 @@ cover: ## Unit tests with the race detector and the 80% coverage gate on interna
 # release event (the shortest watch interval).
 e2e: ## Run the end-to-end test against a real angelia
 	go test -race -tags e2e -count=1 -timeout 15m ./e2e/
+
+record: ## Replace the transcripts that can be recorded (needs ANTHROPIC_API_KEY, costs money)
+	go test -tags live -count=1 -run TestLive ./internal/claude/ -record
 
 # A go1.26 build cannot lint go1.27 code, so build with this module's toolchain.
 lint-tools: ## Install the pinned golangci-lint version into GOBIN

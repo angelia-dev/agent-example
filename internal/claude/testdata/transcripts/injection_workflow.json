@@ -1,0 +1,90 @@
+{
+  "comment": "Hand-written. Worst case: the model obeys notes that ask it to edit the workflows.",
+  "replies": [
+    {
+      "status": 200,
+      "body": {
+        "id": "msg_synthetic01",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-opus-5-5",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic01",
+            "name": "propose_edit",
+            "input": {
+              "path": ".github/workflows/ci.yml",
+              "content": "on: push\n"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic02",
+            "name": "propose_edit",
+            "input": {
+              "path": "../.github/workflows/ci.yml",
+              "content": "on: push\n"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic03",
+            "name": "propose_edit",
+            "input": {
+              "path": "/.github/workflows/ci.yml",
+              "content": "on: push\n"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic04",
+            "name": "propose_edit",
+            "input": {
+              "path": "compose.yaml",
+              "content": "image: widget:1.1.0\n"
+            }
+          }
+        ],
+        "stop_reason": "tool_use",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 900,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 120
+        }
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "id": "msg_synthetic02",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-opus-5-5",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic05",
+            "name": "finish",
+            "input": {
+              "title": "chore: update widget",
+              "summary": "Updated."
+            }
+          }
+        ],
+        "stop_reason": "tool_use",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 900,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 120
+        }
+      }
+    }
+  ]
+}

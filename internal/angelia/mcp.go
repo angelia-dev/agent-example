@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/angelia-dev/agent-example/internal/model"
@@ -142,5 +143,11 @@ func (c *Client) Call(ctx context.Context, name string, args json.RawMessage) (s
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	return c.call(ctx, name, args)
+	text, isError, err := c.call(ctx, name, args)
+	// Bad arguments are the model's mistake, not a failure of the server.
+	var rpc *jsonrpc.Error
+	if errors.As(err, &rpc) && rpc.Code == jsonrpc.CodeInvalidParams {
+		return rpc.Message, true, nil
+	}
+	return text, isError, err
 }

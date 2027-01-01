@@ -167,6 +167,12 @@ func (d *Dir) Read(p string) ([]byte, error) {
 	return d.root.ReadFile(full)
 }
 
+// Check says whether a file at p could be edited. Apply checks again.
+func (d *Dir) Check(p string) error {
+	_, _, err := d.resolve(p)
+	return err
+}
+
 // Apply checks every edit and then writes those that change a file. When one
 // edit is refused, nothing is written. It returns the changed files, relative
 // to the checkout and sorted.

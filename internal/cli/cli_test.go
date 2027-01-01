@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,7 +181,7 @@ func TestRunWithoutModelNeverReadsOrAcks(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("ANGELIA_TOKEN", token)
 	code, _, errs := run(t, nil, "run", "--once", "--mcp-url", srv.URL)
-	if code != cli.ExitFailure || !strings.Contains(errs, "no model is configured") || requests != 0 {
+	if code != cli.ExitFailure || !strings.Contains(errs, "ANTHROPIC_API_KEY is not set") || requests != 0 {
 		t.Errorf("code %d, requests %d, %q", code, requests, errs)
 	}
 }
@@ -286,7 +287,7 @@ func TestRunOverStdio(t *testing.T) {
 	t.Setenv("ANGELIA_SERVER", "https://angelia.example.org")
 	t.Setenv("XDG_CONFIG_HOME", bin)
 	t.Setenv("HTTPS_PROXY", "http://proxy.example.org")
-	for _, name := range []string{"ANTHROPIC_API_KEY", "GITHUB_TOKEN", "UNRELATED"} {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "UNRELATED"} {
 		t.Setenv(name, "synthetic")
 	}
 	code, _, errs := run(t, testutil.Bump(), "run", "--once", "--repo-dir", repo.Dir, "--server", "https://other.example.org")
@@ -309,7 +310,7 @@ func TestRunOverStdio(t *testing.T) {
 			t.Errorf("angelia mcp lacks %s", want)
 		}
 	}
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "UNRELATED"} {
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "UNRELATED"} {
 		if strings.Contains(string(got), "\n"+name+"=") {
 			t.Errorf("angelia mcp got %s", name)
 		}
@@ -349,5 +350,57 @@ func TestGitUsesTheCredentialHelper(t *testing.T) {
 	config := repo.Git(repo.Dir, "config", "--local", "--list")
 	if strings.Contains(config+repo.Args(), testutil.Token) {
 		t.Error("the token is in the git configuration or in gh's arguments")
+	}
+}
+
+// An error that repeats the API key is redacted.
+func TestTheModelKeyIsNeverPrinted(t *testing.T) {
+	const key = "synthetic-anthropic-key"
+	t.Setenv("ANTHROPIC_API_KEY", key)
+	_, args := serve(t, &testutil.Angelia{Events: []map[string]any{testutil.Event(1, "widget", "1.1.0")}})
+	code, _, errs := run(t, testutil.Model(func(context.Context, model.Request) (model.Proposal, error) {
+		return model.Proposal{}, errors.New("401 for " + key)
+	}), args...)
+	if code != cli.ExitFailure || strings.Contains(errs, key) || !strings.Contains(errs, "401 for [redacted]") {
+		t.Errorf("code %d, %q", code, errs)
+	}
+}
+
+// transport sends the requests for api.github.com to a handler, and the others
+// to the network.
+type transport struct {
+	network http.RoundTripper
+	github  http.HandlerFunc
+}
+
+func (tr transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != "api.github.com" {
+		return tr.network.RoundTrip(r)
+	}
+	w := httptest.NewRecorder()
+	tr.github(w, r)
+	return w.Result(), nil
+}
+
+func TestReleaseNotesAreReadWithGHToken(t *testing.T) {
+	ev := testutil.Event(1, "widget", "1.1.0")
+	data := ev["event"].(map[string]any)["data"].(map[string]any)
+	data["source"], data["package"], data["urls"] = "github-release", "acme/widget", nil
+	_, args := serve(t, &testutil.Angelia{Events: []map[string]any{ev}})
+	network := http.DefaultTransport
+	defer func() { http.DefaultTransport = network }()
+	auth := ""
+	http.DefaultTransport = transport{network, func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"body":"new option"}`)
+	}}
+	code, _, errs := run(t, testutil.Model(func(ctx context.Context, req model.Request) (model.Proposal, error) {
+		if req.Notes.Body != "new option" {
+			t.Errorf("notes = %+v", req.Notes)
+		}
+		return testutil.Bump()(ctx, req)
+	}), args...)
+	if code != cli.ExitOK || auth != "Bearer "+testutil.Token {
+		t.Errorf("code %d, token sent: %v, %q", code, auth != "", errs)
 	}
 }
