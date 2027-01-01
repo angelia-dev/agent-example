@@ -1,0 +1,18 @@
+instance:
+  name: quickstart
+
+listen: ":8080"
+
+database:
+  dsn: sqlite:///tmp/angelia.db
+
+# The fake registry has a private address and no TLS. Both lists are for this
+# one host name only.
+http:
+  allow_private_hosts: [registry]
+  allow_http_hosts: [registry]
+
+sources:
+  npm-fixture:
+    kind: npm
+    base_url: http://registry:8000

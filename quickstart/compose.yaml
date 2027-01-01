@@ -1,0 +1,23 @@
+# The local quick start (see ../README.md): Angelia and a fake npm registry
+# with one package, "angelia", so a release happens when you want one. The data
+# is thrown away with the containers.
+services:
+  registry:
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ["sh", "-c", "mkdir /tmp/www && cp /fixtures/before.json /tmp/www/angelia && exec httpd -f -p 8000 -h /tmp/www"]
+    volumes:
+      - ./registry:/fixtures:ro
+
+  angelia:
+    image: ghcr.io/angelia-dev/angelia:0.4.0@sha256:579940b84f03a886408a484113ea8b21a3adb3633fd3dfc478e4cfd1def89975
+    command: ["serve", "--config", "/etc/angelia/angelia.yaml", "--watches", "/etc/angelia/watches.yaml"]
+    environment:
+      # `token create --local` inside the container reads it too.
+      ANGELIA_CONFIG: /etc/angelia/angelia.yaml
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./angelia.yaml:/etc/angelia/angelia.yaml:ro
+      - ./watches.yaml:/etc/angelia/watches.yaml:ro
+    depends_on:
+      - registry

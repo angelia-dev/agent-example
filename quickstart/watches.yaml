@@ -1,0 +1,8 @@
+version: 1
+
+watches:
+  - name: angelia
+    source: npm-fixture
+    coordinates:
+      name: angelia
+    interval: 5m
