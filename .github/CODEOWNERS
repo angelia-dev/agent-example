@@ -2,6 +2,8 @@
 
 # What the model may read, write and call
 /internal/model/     @mmornati
+/internal/claude/    @mmornati
+/internal/notes/     @mmornati
 /internal/guard/     @mmornati
 /internal/loop/      @mmornati
 

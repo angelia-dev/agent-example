@@ -1,0 +1,33 @@
+{
+  "comment": "Hand-written. The output limit cuts the first edit short, so nothing is proposed.",
+  "replies": [
+    {
+      "status": 200,
+      "body": {
+        "id": "msg_synthetic01",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-opus-5-6",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_synthetic01",
+            "name": "propose_edit",
+            "input": {
+              "path": "compose.yaml"
+            }
+          }
+        ],
+        "stop_reason": "max_tokens",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 900,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 16000
+        }
+      }
+    }
+  ]
+}
