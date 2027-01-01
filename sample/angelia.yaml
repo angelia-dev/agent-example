@@ -1,0 +1,7 @@
+instance:
+  name: sample
+
+listen: ":8080"
+
+database:
+  dsn: sqlite:///var/lib/angelia/angelia.db

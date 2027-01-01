@@ -46,6 +46,8 @@ jobs:
         run: make lint-tools
       - name: Lint and format check
         run: make lint GOLANGCI_LINT="$(go env GOPATH)/bin/golangci-lint"
+      - name: Lint the workflows
+        run: make lint-workflows
 
   test:
     name: test
@@ -96,11 +98,24 @@ jobs:
       - name: Known vulnerabilities
         run: make vuln
 
+  # A migration pull request changes sample/, so this checks it with the new
+  # version.
+  sample:
+    name: sample
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Check the sample with the version it pins
+        run: make check-sample
+
   # The single required check: every job above must succeed.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [build, lint, test, e2e, govulncheck]
+    needs: [build, lint, test, e2e, govulncheck, sample]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -5,11 +5,12 @@
 GOLANGCI_LINT         ?= golangci-lint
 GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION   := v1.9.0
+ACTIONLINT_VERSION    := v1.7.12
 
-.PHONY: help build test cover e2e record lint lint-tools vuln clean
+.PHONY: help build test cover e2e record lint lint-tools lint-workflows check-sample vuln clean
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build bin/angelia-agent (CGO disabled)
 	CGO_ENABLED=0 go build -trimpath -o bin/angelia-agent ./cmd/angelia-agent
@@ -36,6 +37,13 @@ lint-tools: ## Install the pinned golangci-lint version into GOBIN
 lint: ## Run golangci-lint and the gofumpt format check
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) fmt --diff
+
+# go run checks the module against the Go checksum database.
+lint-workflows: ## Lint the GitHub workflows with actionlint
+	GOTOOLCHAIN=$$(go env GOVERSION) go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+
+check-sample: ## Check sample/ with the Angelia version it pins (needs docker and jq)
+	scripts/check-sample.sh
 
 vuln: ## Check for known vulnerabilities (needs access to vuln.go.dev)
 	GOTOOLCHAIN=$$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
