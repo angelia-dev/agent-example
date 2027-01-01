@@ -1,0 +1,9 @@
+instance:
+  name: agent
+
+# Loopback only: the agent shares this network, and nothing else needs to reach
+# Angelia.
+listen: "127.0.0.1:8080"
+
+database:
+  dsn: sqlite:///var/lib/angelia/angelia.db

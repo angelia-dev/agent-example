@@ -1,0 +1,6 @@
+# Only what deploy/Dockerfile copies. No .env file reaches the build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal

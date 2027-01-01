@@ -1,0 +1,10 @@
+version: 1
+
+watches:
+  # Without a GitHub token, Angelia may ask GitHub about once a minute. That is
+  # enough for a few watches.
+  - name: angelia
+    source: github-release
+    coordinates:
+      repo: angelia-dev/angelia
+    interval: 1h
