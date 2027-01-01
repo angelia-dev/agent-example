@@ -1,0 +1,32 @@
+# golangci-lint v2 configuration. Run with: make lint
+version: "2"
+
+run:
+  build-tags: [e2e]
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - revive
+    - staticcheck
+    - unused
+
+  exclusions:
+    rules:
+      # Tests and their fakes write temporary files and start programs.
+      - path: (_test\.go|^e2e/|^internal/testutil/)
+        linters: [gosec]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt
