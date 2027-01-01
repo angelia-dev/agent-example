@@ -99,8 +99,16 @@ func (g GitHub) fetch(ctx context.Context, path string) (n model.Notes, missing 
 
 	h := resp.Header
 	// GitHub answers 403 as well as 429 to a client over its rate limit.
-	limited := resp.StatusCode == http.StatusTooManyRequests ||
-		resp.StatusCode == http.StatusForbidden && (h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0")
+	// The headers do not always say so, but then the message does.
+	limited := resp.StatusCode == http.StatusTooManyRequests
+	if resp.StatusCode == http.StatusForbidden {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if err != nil {
+			return n, "", err
+		}
+		limited = h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0" ||
+			strings.Contains(strings.ToLower(string(b)), "rate limit")
+	}
 	switch {
 	case resp.StatusCode == http.StatusOK:
 	case limited, resp.StatusCode >= http.StatusInternalServerError:

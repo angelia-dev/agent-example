@@ -86,7 +86,8 @@ func TestStatuses(t *testing.T) {
 		content string
 	}{
 		"not found":          {status: 404},
-		"forbidden":          {status: 403},
+		"forbidden":          {status: 403, content: `{"message":"Resource not accessible by integration"}`},
+		"limit in the body":  {status: 403, content: `{"message":"You have exceeded a secondary Rate Limit."}`, stops: true},
 		"gone":               {status: 451},
 		"rate limit":         {status: 429, stops: true},
 		"rate limit as 403":  {status: 403, header: "X-RateLimit-Remaining", stops: true},
