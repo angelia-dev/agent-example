@@ -43,8 +43,8 @@ func NewGH(ctx context.Context, repo, base string) (*GH, error) {
 		}
 		g.base = strings.TrimSpace(out)
 	}
-	if _, err := g.git(ctx, repo, "check-ref-format", "refs/heads/"+g.base); err != nil || strings.HasPrefix(g.base, "-") {
-		return nil, fmt.Errorf("%q is not a branch name", g.base)
+	if err := g.checkBranch(ctx, g.base); err != nil {
+		return nil, err
 	}
 	name, err := g.repository(ctx)
 	if err != nil {
@@ -54,6 +54,13 @@ func NewGH(ctx context.Context, repo, base string) (*GH, error) {
 		g.repoFlag = []string{"--repo=" + name}
 	}
 	return g, nil
+}
+
+func (g *GH) checkBranch(ctx context.Context, name string) error {
+	if _, err := g.git(ctx, g.repo, "check-ref-format", "refs/heads/"+name); err != nil || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("%q is not a branch name", name)
+	}
+	return nil
 }
 
 // repository returns HOST/OWNER/NAME of origin, or "" for a local directory.
@@ -218,12 +225,17 @@ func (g *GH) Checkout(ctx context.Context) (Checkout, error) {
 	if _, err := g.remoteGit(ctx, g.repo, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/"+g.base+":"+baseRef); err != nil {
 		return nil, err
 	}
+	return g.worktree(ctx, baseRef)
+}
+
+// worktree adds a detached worktree of ref in a new temporary directory.
+func (g *GH) worktree(ctx context.Context, ref string) (*worktree, error) {
 	tmp, err := os.MkdirTemp("", "angelia-agent-")
 	if err != nil {
 		return nil, err
 	}
 	w := &worktree{gh: g, tmp: tmp, dir: filepath.Join(tmp, "repo")}
-	if _, err := g.git(ctx, g.repo, "worktree", "add", "--detach", w.dir, baseRef); err != nil {
+	if _, err := g.git(ctx, g.repo, "worktree", "add", "--detach", w.dir, ref); err != nil {
 		_ = os.RemoveAll(tmp)
 		return nil, err
 	}
@@ -246,18 +258,26 @@ func (w *worktree) Close() error {
 	return err
 }
 
-func (w *worktree) Open(ctx context.Context, c Change) (string, error) {
-	git := func(args ...string) (string, error) { return w.gh.git(ctx, w.dir, args...) }
-	remoteGit := func(args ...string) (string, error) { return w.gh.remoteGit(ctx, w.dir, args...) }
-	if _, err := git(append([]string{"add", "--force", "--"}, c.Files...)...); err != nil {
-		return "", err
+// stage adds the files to the index, or returns ErrNoChange.
+func (w *worktree) stage(ctx context.Context, files []string) error {
+	if _, err := w.gh.git(ctx, w.dir, append([]string{"add", "--force", "--"}, files...)...); err != nil {
+		return err
 	}
 	// Exit status 0 means that nothing is staged.
 	var exit *exec.ExitError
-	switch _, err := git("diff", "--cached", "--quiet"); {
+	switch _, err := w.gh.git(ctx, w.dir, "diff", "--cached", "--quiet"); {
 	case err == nil:
-		return "", ErrNoChange
+		return ErrNoChange
 	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return err
+	}
+	return nil
+}
+
+func (w *worktree) Open(ctx context.Context, c Change) (string, error) {
+	git := func(args ...string) (string, error) { return w.gh.git(ctx, w.dir, args...) }
+	remoteGit := func(args ...string) (string, error) { return w.gh.remoteGit(ctx, w.dir, args...) }
+	if err := w.stage(ctx, c.Files); err != nil {
 		return "", err
 	}
 	message := fmt.Sprintf("%s\n\n%s%s\nSigned-off-by: %s <%s>\n", c.Subject, trailer, c.EventID, authorName, authorEmail)
